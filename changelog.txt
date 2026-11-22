@@ -1,3 +1,11 @@
+2026-11-22
+- Fix missing weather icon for storms at night (icon renamed in Meteocons V3)
+- Fix missing UV icon when UV is below 1, and show the 11+ icon for UV over 11
+- Version 4.3.1
+
+2026-11-09
+- Update dependencies to clear high-severity audit findings
+
 2026-09-24
 - Gracefully handle incomplete weather data (e.g. BOM glitches returning nulls) - keep last good values, show '?' if no valid data for over an hour
 - Fix icon pre-caching being aborted by the browser (Firefox NS_BINDING_ABORTED)

@@ -87,6 +87,14 @@ const mapUVValueToText = {
     11: 'Extreme',
 }
 
+// Meteocons has numbered UV icons for 1-11 only, plus a generic (un-numbered) one and an 11+ one
+function uvIndexIcon(uv) {
+    const rounded = Math.round(uv);
+    if (rounded < 1) return 'uv-index.svg';
+    if (rounded > 11) return 'uv-index-11-plus.svg';
+    return `uv-index-${rounded}.svg`;
+}
+
 const mapBOMConditionToWeatherIcon = {
     "clear-day": "clear-day.svg",
     "clear-night": "clear-night.svg",
@@ -117,7 +125,7 @@ const mapBOMConditionToWeatherIcon = {
     "snow-day": "snow.svg",
     "snow-night": "overcast-night-snow.svg",
     "storm-day": "thunderstorms-overcast-rain.svg",
-    "storm-night": "thunderstorms-night-overcast-rain.svg",
+    "storm-night": "thunderstorms-overcast-night-rain.svg",
     "sunny-day": "clear-day.svg",
     "sunny-night": "clear-night.svg",
     "tropical_cyclone-day": "hurricane.svg",
@@ -396,8 +404,8 @@ window.weather = () => {
             if (weatherService === "bom") {
                 Object.values(mapBOMConditionToWeatherIcon).forEach(icon => icons.add(icon));
                 // UV is only shown with the BOM
-                for (let i = 0; i <= 11; i++) {
-                    icons.add(`uv-index-${i}.svg`);
+                for (let i = 0; i <= 12; i++) {
+                    icons.add(uvIndexIcon(i));
                 }
             }
             else {
@@ -659,11 +667,11 @@ window.weather = () => {
                         }
                     });
                     this.forecastUVMax = todayForecast.uv.max_index;
-                    // UV Max - if forecast over 11, clamp to 11 for description and icon purposes
-                    // Values over 11 are possible from the API, but descriptions and icons top out at Extreme/11
+                    // UV Max - if forecast over 11, clamp to 11 for the description
+                    // Values over 11 are possible from the API, but descriptions top out at Extreme/11 (the icon shows 11+)
                     const uvClampedMax = Math.min(Math.round(todayForecast.uv.max_index ?? 0), 11);
                     this.forecastUVMaxText = mapUVValueToText[uvClampedMax];
-                    this.forecastUVMaxIcon = Alpine.store('config').svgAnimatedPath + `uv-index-${uvClampedMax}.svg`;
+                    this.forecastUVMaxIcon = Alpine.store('config').svgAnimatedPath + uvIndexIcon(todayForecast.uv.max_index ?? 0);
                     // Max and Min
                     const forecastNow = todayForecast.now;
                     const highLowValid = this._isNumber(forecastNow?.temp_now) && this._isNumber(forecastNow?.temp_later);
@@ -863,8 +871,7 @@ window.weather = () => {
 
                     if (uvValue !== null) {
                         this.uvNow = Math.round(uvValue);
-                        let iconCode = (uvValue < 11) ? this.uvNow : 11;
-                        this.uvIcon = Alpine.store('config').svgAnimatedPath + `uv-index-${iconCode}.svg`;
+                        this.uvIcon = Alpine.store('config').svgAnimatedPath + uvIndexIcon(uvValue);
                         log.info(`UV now: ${this.uvNow}, forecast max: ${this.forecastUVMax}, icon: ${this.uvIcon}`);
                     }
                     else {
