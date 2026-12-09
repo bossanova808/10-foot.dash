@@ -1,6 +1,12 @@
+2026-12-09
+- Automatically fall back to Open-Meteo when the BOM fails (e.g. the BOM API returning 403s), showing 'via Open-Meteo' while it does - switches back once the BOM recovers
+- Night icons & outlooks (e.g. 'Clear' rather than 'Sunny') for Open-Meteo weather
+- Remove unused UV icon code
+- Version 4.4.0
+
 2026-11-22
 - Fix missing weather icon for storms at night (icon renamed in Meteocons V3)
-- Fix missing UV icon when UV is below 1, and show the 11+ icon for UV over 11
+- Fix (unused) UV icon file names for the Meteocons V3 rename - no visible change
 - Version 4.3.1
 
 2026-11-09

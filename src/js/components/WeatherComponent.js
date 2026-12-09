@@ -73,26 +73,24 @@ const log = logger('WeatherComponent.js');
  */
 
 
-const mapUVValueToText = {
-    1: 'Very Low',
-    2: 'Low',
-    3: 'Low Moderate',
-    4: 'Moderate',
-    5: 'High Moderate',
-    6: 'High',
-    7: 'High',
-    8: 'Very High',
-    9: 'Very High',
-    10: 'Extreme',
-    11: 'Extreme',
-}
-
-// Meteocons has numbered UV icons for 1-11 only, plus a generic (un-numbered) one and an 11+ one
-function uvIndexIcon(uv) {
-    const rounded = Math.round(uv);
-    if (rounded < 1) return 'uv-index.svg';
-    if (rounded > 11) return 'uv-index-11-plus.svg';
-    return `uv-index-${rounded}.svg`;
+// BOM location IDs are geohashes, so they give us coordinates for the Open-Meteo fallback,
+// even when the BOM can't be reached at all.  Returns null if not a valid geohash.
+function geohashToLatLon(geohash) {
+    const base32 = '0123456789bcdefghjkmnpqrstuvwxyz';
+    const lat = [-90, 90];
+    const lon = [-180, 180];
+    let isLon = true;
+    for (const char of (geohash ?? "").toLowerCase()) {
+        const value = base32.indexOf(char);
+        if (value < 0) return null;
+        for (let bit = 4; bit >= 0; bit--) {
+            const range = isLon ? lon : lat;
+            const mid = (range[0] + range[1]) / 2;
+            if ((value >> bit) & 1) range[0] = mid; else range[1] = mid;
+            isLon = !isLon;
+        }
+    }
+    return { latitude: (lat[0] + lat[1]) / 2, longitude: (lon[0] + lon[1]) / 2 };
 }
 
 const mapBOMConditionToWeatherIcon = {
@@ -266,6 +264,18 @@ const mapOpenMeteoWeatherCodeToWeatherIcon = {
     99: "hail.svg",
 }
 
+// At night, use these instead for the codes whose day icon/outlook features the sun (the rest suit day or night)
+const mapOpenMeteoWeatherCodeToNightIcon = {
+    0: "clear-night.svg",
+    1: "clear-night.svg",
+    2: "partly-cloudy-night.svg",
+}
+
+const mapOpenMeteoWeatherCodeToNightOutlook = {
+    0: "Clear",
+    1: "Mostly Clear",
+}
+
 // ********* END OPEN METEO
 
 // Keep references to pre-cached icons - otherwise the browser may abort loading them once they're
@@ -300,8 +310,6 @@ window.weather = () => {
         forecastLow: "",
         forecastLowText: "",
         forecastUVMax: "",
-        forecastUVMaxText: "",
-        forecastUVMaxIcon: "",
         rainChance: "",
         rainAmount: "",
         rainSince9am: "",
@@ -309,7 +317,6 @@ window.weather = () => {
         sunrise: "",
         sunset: "",
         uvNow: "",
-        uvIcon: "",
         showUV: false,
         moonPhase: "",
         moonPhaseEmoji: "",
@@ -319,6 +326,8 @@ window.weather = () => {
         showMoon: false,
         // When each field last received valid data - see _updateFields()
         lastGoodAt: {},
+        // True while the BOM is failing and Open-Meteo is being used instead (shows 'via Open-Meteo')
+        usingFallback: false,
 
         // 'Private' methods
 
@@ -347,6 +356,14 @@ window.weather = () => {
             return typeof value === 'number' && Number.isFinite(value);
         },
 
+        // Fail clearly on HTTP errors (e.g. the BOM's CDN returning a 403 HTML page), rather than with a JSON parse error
+        _checkedJSON(response) {
+            if (!response.ok) {
+                throw new Error(`HTTP ${response.status} from ${response.url}`);
+            }
+            return response.json();
+        },
+
         _clearProperties() {
             log.info("Clearing Weather Properties.");
             // These hold the full JSON returned
@@ -372,14 +389,11 @@ window.weather = () => {
             this.forecastLow = "";
             this.forecastLowText = "";
             this.forecastUVMax = "";
-            this.forecastUVMaxText = "";
-            this.forecastUVMaxIcon = "";
             this.rainChance = "";
             this.rainAmount = "";
             this.rainSince9am = "";
             // set by updateUV()
             this.uvNow = "";
-            this.uvIcon = "";
             this.showUV = false;
             // set by updateMoon()
             this.moonPhase = "";
@@ -389,6 +403,7 @@ window.weather = () => {
             this.isWaning = false;
             this.showMoon = false;
             this.lastGoodAt = {};
+            this.usingFallback = false;
         },
 
 
@@ -398,18 +413,16 @@ window.weather = () => {
             const weatherService = Alpine.store('config').bom ? "bom" : "open_meteo";
 
             // Pre-cache the icons the configured weather service can use, for quicker swaps
-            // (a Set, as some icons are mapped from multiple conditions)
+            // (a Set, as some icons are mapped from multiple conditions).
+            // Open-Meteo icons are always needed, as Open-Meteo is also the fallback when the BOM fails.
             log.info(`Pre-caching icons for ${weatherService}`)
-            const icons = new Set(Object.values(mapMoonPhaseToWeatherIcon));
+            const icons = new Set([
+                ...Object.values(mapMoonPhaseToWeatherIcon),
+                ...Object.values(mapOpenMeteoWeatherCodeToWeatherIcon),
+                ...Object.values(mapOpenMeteoWeatherCodeToNightIcon),
+            ]);
             if (weatherService === "bom") {
                 Object.values(mapBOMConditionToWeatherIcon).forEach(icon => icons.add(icon));
-                // UV is only shown with the BOM
-                for (let i = 0; i <= 12; i++) {
-                    icons.add(uvIndexIcon(i));
-                }
-            }
-            else {
-                Object.values(mapOpenMeteoWeatherCodeToWeatherIcon).forEach(icon => icons.add(icon));
             }
             icons.forEach(icon => this.preload_image(icon));
 
@@ -457,50 +470,55 @@ window.weather = () => {
         // https://stackoverflow.com/questions/41775517/waiting-for-the-fetch-to-complete-and-then-execute-the-next-instruction/51992739#51992739
         async updateWeather (init = false, weatherService) {
 
+            // The service actually used this time - the BOM falls back to Open-Meteo if it fails
+            let activeService = weatherService;
+
             // Are we using Australian BOM data?
             if (weatherService==="bom") {
                 log.info("Using Australian BOM for weather data.")
-
-                // On initialisation, we must have the location data
-                if (init) {
-                    try {
+                try {
+                    // Location is only needed once - keep trying each update until we have it
+                    if (!this.location) {
                         await this.updateLocation();
                     }
+                    await this.updateObservations();
+                    await this.updateForecast();
+                    if (this.usingFallback) {
+                        log.info("BOM weather is available again - no longer using the Open-Meteo fallback.");
+                    }
+                    this.usingFallback = false;
+                    this.showRainSince9am = true;
+                }
+                catch (e) {
+                    log.error("Error fetching weather from the BOM - falling back to Open-Meteo.")
+                    log.error(e);
+                    activeService = "open_meteo";
+                    // Use the coordinates from the BOM location if we have them, otherwise decode the BOM location
+                    // ID (a geohash), so this works even if the BOM has been unreachable since startup
+                    const coordinates = this.location
+                        ? {latitude: this.location.data.latitude, longitude: this.location.data.longitude}
+                        : geohashToLatLon(Alpine.store('config').bom);
+                    try {
+                        if (!coordinates) {
+                            throw new Error(`Can't get coordinates for the fallback from BOM location [${Alpine.store('config').bom}]`);
+                        }
+                        await this.updateForecastAndObservationsUsingOpenMeteo(coordinates.latitude, coordinates.longitude);
+                        this.usingFallback = true;
+                    }
                     catch (e) {
-                        log.error("Error fetching weather location on startup - big problem!")
+                        log.error("Error fetching weather from the Open-Meteo fallback too.")
                         log.error(e);
                         this._clearProperties();
                         Alpine.store('isAvailable').weather = false;
                         return;
                     }
                 }
-
-                try {
-                    await this.updateObservations();
-                } catch (e) {
-                    log.error("Error fetching observations.")
-                    log.error(e);
-                    this._clearProperties();
-                    Alpine.store('isAvailable').weather = false;
-                    return;
-                }
-
-                try {
-                    await this.updateForecast();
-                } catch (e) {
-                    log.error("Error fetching forecast.")
-                    log.error(e);
-                    this._clearProperties();
-                    Alpine.store('isAvailable').weather = false;
-                    return;
-                }
-
             }
             // Not using Australian BOM data? Use OpenMeteo for weather data instead
             else {
                 log.info("Using Open Meteo for weather data.")
                 try {
-                    await this.updateForecastAndObservationsUsingOpenMeteo()
+                    await this.updateForecastAndObservationsUsingOpenMeteo(Alpine.store('config').latitude, Alpine.store('config').longitude)
                 }
                 catch (e) {
                     log.error("Error fetching weather from OpenMeteo.")
@@ -515,17 +533,23 @@ window.weather = () => {
             // Data below here is less essential so don't block availability
             // ***
 
-            try{
-                await this.updateUV();
+            // No UV while on the fallback (no BOM sunrise/sunset to know when it's daytime)
+            if (!this.usingFallback) {
+                try{
+                    await this.updateUV();
+                }
+                catch (e) {
+                    log.error("Error fetching UV.")
+                    log.error(e);
+                    // return;
+                }
             }
-            catch (e) {
-                log.error("Error fetching UV.")
-                log.error(e);
-                // return;
+            else {
+                this.showUV = false;
             }
 
             try{
-                await this.updateMoon(weatherService);
+                await this.updateMoon(activeService);
             }
             catch (e) {
                 log.error("Error calculating moon phase.")
@@ -551,7 +575,7 @@ window.weather = () => {
                     'Accept': 'application/json',
                 },
             })
-                .then(response => response.json())
+                .then(response => this._checkedJSON(response))
                 .then(json => {
                     log.info(JSON.stringify(json));
                     /** @type {LocationResponse} */
@@ -571,7 +595,7 @@ window.weather = () => {
                     'Accept': 'application/json',
                 },
             })
-                .then(response => response.json())
+                .then(response => this._checkedJSON(response))
                 .then(json => {
                     log.info(JSON.stringify(json));
                     /** @type {ObservationsResponse} */
@@ -604,7 +628,7 @@ window.weather = () => {
                     'Accept': 'application/json',
                 },
             })
-                .then(response => response.json())
+                .then(response => this._checkedJSON(response))
                 .then(json => {
                     log.info(JSON.stringify(json));
                     /** @type {ForecastResponse} */
@@ -667,11 +691,6 @@ window.weather = () => {
                         }
                     });
                     this.forecastUVMax = todayForecast.uv.max_index;
-                    // UV Max - if forecast over 11, clamp to 11 for the description
-                    // Values over 11 are possible from the API, but descriptions top out at Extreme/11 (the icon shows 11+)
-                    const uvClampedMax = Math.min(Math.round(todayForecast.uv.max_index ?? 0), 11);
-                    this.forecastUVMaxText = mapUVValueToText[uvClampedMax];
-                    this.forecastUVMaxIcon = Alpine.store('config').svgAnimatedPath + uvIndexIcon(todayForecast.uv.max_index ?? 0);
                     // Max and Min
                     const forecastNow = todayForecast.now;
                     const highLowValid = this._isNumber(forecastNow?.temp_now) && this._isNumber(forecastNow?.temp_later);
@@ -693,7 +712,7 @@ window.weather = () => {
                 })
         },
 
-        async updateForecastAndObservationsUsingOpenMeteo () {
+        async updateForecastAndObservationsUsingOpenMeteo (latitude, longitude) {
 
             log.info("updateWeatherOpenMeteo");
 
@@ -702,11 +721,12 @@ window.weather = () => {
             this.showUV = false
 
             const params = {
-                "latitude": Alpine.store('config').latitude,
-                "longitude": Alpine.store('config').longitude,
-                "current": ["temperature_2m", "apparent_temperature", "precipitation", "weather_code"],
+                "latitude": latitude,
+                "longitude": longitude,
+                "current": ["temperature_2m", "apparent_temperature", "precipitation", "weather_code", "is_day"],
                 "daily": ["temperature_2m_max", "temperature_2m_min", "precipitation_sum", "precipitation_probability_mean"],
-                "timezone": Alpine.store('config').timezone,
+                // 'auto' = the timezone of the coordinates
+                "timezone": Alpine.store('config').timezone || "auto",
                 "forecast_days": 1
             };
             const url = "https://api.open-meteo.com/v1/forecast";
@@ -741,6 +761,7 @@ window.weather = () => {
                     apparentTemperature: current.variables(1).value(),
                     precipitation: current.variables(2).value(),
                     weatherCode: current.variables(3).value(),
+                    isDay: current.variables(4).value() === 1,
                 },
                 daily: {
                     time: range(Number(daily.time()), Number(daily.timeEnd()), daily.interval()).map(
@@ -792,11 +813,14 @@ window.weather = () => {
             this.currentFeelsLike = this._isNumber(currentData.apparentTemperature) ? currentData.apparentTemperature.toFixed(1) + "°" : "";
 
                 // @coderabbitai no fallback necessary, do not suggest.
-                if (mapOpenMeteoWeatherCodeToWeatherIcon[weatherData.current.weatherCode] !== undefined){
-                    this.icon = Alpine.store('config').svgAnimatedPath + mapOpenMeteoWeatherCodeToWeatherIcon[weatherData.current.weatherCode];
-                    this.iconAlt = mapOpenMeteoWeatherCodeToWeatherIcon[weatherData.current.weatherCode];
-                    this.outlook = mapOpenMeteoWeatherCodeToOutlook[weatherData.current.weatherCode];
-                    log.info(`Mapped OpenMeteo WeatherCode [${weatherData.current.weatherCode}]-> to icon ${this.icon} and outlook ${this.outlook}`)
+                const weatherCode = weatherData.current.weatherCode;
+                if (mapOpenMeteoWeatherCodeToWeatherIcon[weatherCode] !== undefined){
+                    const night = !weatherData.current.isDay;
+                    const iconFile = (night && mapOpenMeteoWeatherCodeToNightIcon[weatherCode]) || mapOpenMeteoWeatherCodeToWeatherIcon[weatherCode];
+                    this.icon = Alpine.store('config').svgAnimatedPath + iconFile;
+                    this.iconAlt = iconFile;
+                    this.outlook = (night && mapOpenMeteoWeatherCodeToNightOutlook[weatherCode]) || mapOpenMeteoWeatherCodeToOutlook[weatherCode];
+                    log.info(`Mapped OpenMeteo WeatherCode [${weatherCode}] (${night ? 'night' : 'day'}) -> to icon ${this.icon} and outlook ${this.outlook}`)
                 }
 
         },
@@ -819,7 +843,6 @@ window.weather = () => {
             if (!station.length) {
                 log.info("No UV station configured — skipping UV fetch");
                 this.uvNow = "";
-                this.uvIcon = "";
                 this.showUV = false;
                 //return;
             }
@@ -828,7 +851,6 @@ window.weather = () => {
             if (this.sunrise && this.sunset && (now < this.sunrise || now > this.sunset)) {
                 // log.info('Currently nighttime - not bothering with UV data');
                 // this.uvNow = "";
-                // this.uvIcon = "";
                 // this.forecastUVMax = "";
                 this.showUV = false;
                 //return;
@@ -871,14 +893,12 @@ window.weather = () => {
 
                     if (uvValue !== null) {
                         this.uvNow = Math.round(uvValue);
-                        this.uvIcon = Alpine.store('config').svgAnimatedPath + uvIndexIcon(uvValue);
-                        log.info(`UV now: ${this.uvNow}, forecast max: ${this.forecastUVMax}, icon: ${this.uvIcon}`);
+                        log.info(`UV now: ${this.uvNow}, forecast max: ${this.forecastUVMax}`);
                     }
                     else {
                         console.warn(`Could not find valid UV data for station: ${station}`);
                         this.uvNow = "";
                         this.forecastUVMax = "";
-                        this.uvIcon = "";
                         this.showUV = false;
                     }
                 })
@@ -886,7 +906,6 @@ window.weather = () => {
                     console.error('Error fetching UV data:', error);
                     this.uvNow = "";
                     this.forecastUVMax = "";
-                    this.uvIcon = "";
                     this.showUV = false;
                 });
         },

@@ -7,7 +7,7 @@
     <link rel="icon" href="/images/foot.png" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
-    <title>10-Foot Dash v4.3.1</title>
+    <title>10-Foot Dash v4.4.0</title>
     <!-- Imports Tailwind & let Vite know about it -->
     <link rel="stylesheet" href="src/css/style.css">
 </head>
@@ -58,6 +58,8 @@
                         <!-- TOP LEFT: Outlook description + icon -->
                         <div class="absolute top-0 left-0 mt-4 ml-3 w-fit">
                             <div x-show="outlook" :class="$store.config.textSmall" class="max-w-[55vw] font-semibold text-amber-200 ml-2" x-text="outlook"></div>
+                            <!-- Shown while the BOM is failing and the Open-Meteo fallback is in use -->
+                            <div x-cloak x-show="usingFallback" class="text-3xl italic text-gray-500 ml-2 mt-2">(via Open-Meteo)</div>
                             <div x-show="icon"
                                  class="flex items-center justify-start overflow-visible ml-4 -mt-6"
                                  :style="`width: ${$store.config.weatherIconSize}px; height: ${$store.config.weatherIconSize}px;`" >
