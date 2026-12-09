@@ -1,3 +1,9 @@
+2026-12-10
+- Use the BOM's new API (via a small proxy on the dashboard's web server - see nginx/bom-api.conf), as the BOM has blocked the classic API.  Set the place with `bomplace=` (e.g. `bomplace=Ascot Vale, VIC`), or existing `bom=` locations are looked up automatically
+- Weather now comes from the BOM's new API, then the classic API, then Open-Meteo, with a note under the outlook when a fallback is in use: '(via BOM - classic)', or '(via Open-Meteo fallback)'
+- Strip the trailing full stop from BOM outlooks (e.g. 'Cloudy.' -> 'Cloudy')
+- Version 4.5.0
+
 2026-12-09
 - Automatically fall back to Open-Meteo when the BOM fails (e.g. the BOM API returning 403s), showing 'via Open-Meteo' while it does - switches back once the BOM recovers
 - Night icons & outlooks (e.g. 'Clear' rather than 'Sunny') for Open-Meteo weather

@@ -132,6 +132,41 @@ const mapBOMConditionToWeatherIcon = {
     "windy-night": "windsock.svg",
 }
 
+// New BOM API forecasts give a numeric icon code - map these to the (classic API) icon descriptors above.
+// See e.g. forecast_icon_code in http://www.bom.gov.au/schema/v1.7/product.xsd
+const mapBOMIconCodeToDescriptor = {
+    1: "sunny",
+    2: "clear",
+    3: "partly_cloudy",
+    4: "cloudy",
+    6: "hazy",
+    8: "light_rain",
+    9: "windy",
+    10: "fog",
+    11: "shower",
+    12: "rain",
+    13: "dusty",
+    14: "frost",
+    15: "snow",
+    16: "storm",
+    17: "light_shower",
+    18: "heavy_shower",
+    19: "tropical_cyclone",
+}
+
+// The new BOM API is called via a proxy on the dashboard's own web server (nginx, or Vite's dev server) -
+// the BOM only accepts browser requests from its own website.  See README.md.
+const bomNewApiBase = '/bom-api';
+
+// Where the weather data actually came from - shown under the outlook when it's not the usual source,
+// so it's easy to see what is going on
+const mapWeatherSourceToNote = {
+    "bom_new": "",
+    "bom_classic": "(via BOM - classic)",
+    "open_meteo_fallback": "(via Open-Meteo fallback)",
+    "open_meteo": "",
+}
+
 const mapMoonPhaseToWeatherIcon = {
     "New": "moon-new.svg",
     "Waxing Crescent":  "moon-waxing-crescent.svg",
@@ -326,8 +361,13 @@ window.weather = () => {
         showMoon: false,
         // When each field last received valid data - see _updateFields()
         lastGoodAt: {},
-        // True while the BOM is failing and Open-Meteo is being used instead (shows 'via Open-Meteo')
-        usingFallback: false,
+        // Where the current weather data came from - see mapWeatherSourceToNote
+        weatherSource: "",
+        weatherSourceNote: "",
+        // New BOM API place details (looked up once) and sunrise/sunset data (looked up daily)
+        bomPlace: null,
+        bomAstro: null,
+        bomAstroFetchedOn: "",
 
         // 'Private' methods
 
@@ -403,14 +443,65 @@ window.weather = () => {
             this.isWaning = false;
             this.showMoon = false;
             this.lastGoodAt = {};
-            this.usingFallback = false;
+            this._setWeatherSource("");
+        },
+
+        _setWeatherSource(source) {
+            if (source && source !== this.weatherSource) {
+                log.info(`Weather source is now: ${source}`);
+            }
+            this.weatherSource = source;
+            this.weatherSourceNote = mapWeatherSourceToNote[source] ?? "";
+        },
+
+        // Today's forecast/astro entry: the latest one starting before now (each starts at local midnight)
+        _todayIndex(daily) {
+            const now = new Date();
+            let index = 0;
+            daily.forEach((day, i) => {
+                if (new Date(day.date_utc) <= now) index = i;
+            });
+            return index;
+        },
+
+        // Sets the icon & outlook, from a BOM forecast's short text & icon descriptor (classic & new API)
+        _setBOMIconAndOutlook(shortText, iconDescriptor) {
+            // Is it currently day or night?
+            const now = new Date();
+            const dayOrNight = (this.sunrise && this.sunset && now > this.sunrise && now < this.sunset) ? '-day' : '-night';
+            // What is the general outlook?  (If the BOM gave no text, describe the icon instead)
+            // (without any trailing full stop - e.g. 'Cloudy.' -> 'Cloudy')
+            const fromDescriptor = (iconDescriptor ?? "").replace(/_/g, " ");
+            this.outlook = (shortText ?? "").trim().replace(/\.$/, "") || (fromDescriptor.charAt(0).toUpperCase() + fromDescriptor.slice(1));
+
+            // Save the icon - we convert the short text and use that to get the icon, if we can
+            // as sometimes the BOM will return an outlook of 'Sunny' but an icon of 'shower' if there is even
+            // a small percentage of 0mm of rain or whatever.
+            const slugify = s => (s ?? "")
+              .toLowerCase()
+              .replace(/\s+/g, "_")
+              .replace(/[^\w-]/g, "")
+              .trim();
+            let iconFromShortText = slugify(shortText) + dayOrNight;
+            log.info(`iconFromShortText is ${iconFromShortText}`);
+            if (mapBOMConditionToWeatherIcon[iconFromShortText] !== undefined){
+                this.icon = Alpine.store('config').svgAnimatedPath + mapBOMConditionToWeatherIcon[iconFromShortText];
+                this.iconAlt = iconFromShortText;
+                log.info(`Mapped BOM Short Text [${shortText}] -> [${iconFromShortText}] -> to actual icon ${this.icon}`)
+            }
+            else {
+                let bomIconDescriptor = iconDescriptor + dayOrNight;
+                this.icon = Alpine.store('config').svgAnimatedPath + mapBOMConditionToWeatherIcon[bomIconDescriptor];
+                this.iconAlt = iconDescriptor;
+                log.info(`Mapped BOM Icon Descriptor [${this.iconAlt}] -> [${bomIconDescriptor}] -> to actual icon ${this.icon}`)
+            }
         },
 
 
         init() {
             log.info("WeatherComponent init");
 
-            const weatherService = Alpine.store('config').bom ? "bom" : "open_meteo";
+            const weatherService = (Alpine.store('config').bomPlace || Alpine.store('config').bom) ? "bom" : "open_meteo";
 
             // Pre-cache the icons the configured weather service can use, for quicker swaps
             // (a Set, as some icons are mapped from multiple conditions).
@@ -474,36 +565,53 @@ window.weather = () => {
             let activeService = weatherService;
 
             // Are we using Australian BOM data?
+            // Try the new BOM API, then the classic one, then fall back to Open-Meteo
             if (weatherService==="bom") {
-                log.info("Using Australian BOM for weather data.")
-                try {
-                    // Location is only needed once - keep trying each update until we have it
-                    if (!this.location) {
-                        await this.updateLocation();
-                    }
-                    await this.updateObservations();
-                    await this.updateForecast();
-                    if (this.usingFallback) {
-                        log.info("BOM weather is available again - no longer using the Open-Meteo fallback.");
-                    }
-                    this.usingFallback = false;
-                    this.showRainSince9am = true;
+                const config = Alpine.store('config');
+                const bomSources = [];
+                // (The new API uses &bomplace, or else the place at the classic &bom location)
+                bomSources.push(["bom_new", () => this.updateUsingNewBOMAPI()]);
+                if (config.bom) {
+                    bomSources.push(["bom_classic", async () => {
+                        // Location is only needed once - keep trying each update until we have it
+                        if (!this.location) {
+                            await this.updateLocation();
+                        }
+                        await this.updateObservations();
+                        await this.updateForecast();
+                    }]);
                 }
-                catch (e) {
-                    log.error("Error fetching weather from the BOM - falling back to Open-Meteo.")
-                    log.error(e);
+                let bomSucceeded = false;
+                for (const [source, update] of bomSources) {
+                    try {
+                        log.info(`Getting weather from: ${source}`);
+                        await update();
+                        this._setWeatherSource(source);
+                        this.showRainSince9am = true;
+                        bomSucceeded = true;
+                        break;
+                    }
+                    catch (e) {
+                        log.error(`Error fetching weather from ${source}.`);
+                        log.error(e);
+                    }
+                }
+                if (!bomSucceeded) {
+                    log.error("Couldn't get weather from the BOM - falling back to Open-Meteo.")
                     activeService = "open_meteo";
-                    // Use the coordinates from the BOM location if we have them, otherwise decode the BOM location
-                    // ID (a geohash), so this works even if the BOM has been unreachable since startup
-                    const coordinates = this.location
-                        ? {latitude: this.location.data.latitude, longitude: this.location.data.longitude}
-                        : geohashToLatLon(Alpine.store('config').bom);
+                    // Use the coordinates from a BOM location if we have them, otherwise decode the classic BOM
+                    // location ID (a geohash), so this works even if the BOM has been unreachable since startup
+                    const coordinates = this.bomPlace
+                        ? {latitude: this.bomPlace.coordinate.latitude, longitude: this.bomPlace.coordinate.longitude}
+                        : this.location
+                            ? {latitude: this.location.data.latitude, longitude: this.location.data.longitude}
+                            : geohashToLatLon(config.bom);
                     try {
                         if (!coordinates) {
-                            throw new Error(`Can't get coordinates for the fallback from BOM location [${Alpine.store('config').bom}]`);
+                            throw new Error(`Can't get coordinates for the fallback from BOM place [${config.bomPlace}] or location [${config.bom}]`);
                         }
                         await this.updateForecastAndObservationsUsingOpenMeteo(coordinates.latitude, coordinates.longitude);
-                        this.usingFallback = true;
+                        this._setWeatherSource("open_meteo_fallback");
                     }
                     catch (e) {
                         log.error("Error fetching weather from the Open-Meteo fallback too.")
@@ -519,6 +627,7 @@ window.weather = () => {
                 log.info("Using Open Meteo for weather data.")
                 try {
                     await this.updateForecastAndObservationsUsingOpenMeteo(Alpine.store('config').latitude, Alpine.store('config').longitude)
+                    this._setWeatherSource("open_meteo");
                 }
                 catch (e) {
                     log.error("Error fetching weather from OpenMeteo.")
@@ -534,7 +643,7 @@ window.weather = () => {
             // ***
 
             // No UV while on the fallback (no BOM sunrise/sunset to know when it's daytime)
-            if (!this.usingFallback) {
+            if (this.weatherSource !== "open_meteo_fallback") {
                 try{
                     await this.updateUV();
                 }
@@ -565,6 +674,190 @@ window.weather = () => {
                 Alpine.store('isAvailable').weather = true;
             }
         },
+
+        // ********* NEW BOM API (api.bom.gov.au/apikey/v1, via the bom-api proxy)
+        // See https://github.com/bremor/bureau_of_meteorology/blob/main/api%20doc/NewAPI.md
+
+        async _fetchNewBOMAPI(path, params = {}) {
+            const query = new URLSearchParams(params).toString();
+            const url = `${bomNewApiBase}/${path}${query ? '?' + query : ''}`;
+            log.info(`Calling new BOM API: ${url}`);
+            const response = await fetch(url, {
+                method: 'GET',
+                headers: {
+                    'Accept': 'application/json',
+                },
+            });
+            return this._checkedJSON(response);
+        },
+
+        // Run until it succeeds once - resolves &bomplace (a place name, or a place ID), or failing that the classic
+        // &bom geohash, to the BOM's place details, which give us the forecast grid cell, the nearest observation
+        // station, the timezone and the coordinates.
+        async updateBOMPlace() {
+            const config = Alpine.store('config');
+            const bomPlace = String(config.bomPlace || "").trim();
+            let placeId = bomPlace;
+            // No &bomplace? Then find the place at the classic location's coordinates, as the BOM website's
+            // 'use my location' does (the geohash decodes to coordinates)
+            if (!bomPlace) {
+                const coordinates = geohashToLatLon(config.bom);
+                if (!coordinates) {
+                    throw new Error(`Can't get coordinates from BOM location [${config.bom}]`);
+                }
+                const json = await this._fetchNewBOMAPI('locations/places/search', {
+                    coordinate: `"${coordinates.longitude.toFixed(3)},${coordinates.latitude.toFixed(3)}"`,
+                    filter: 'type:place,nearby_type:bom_stn',
+                    radius: 100000,
+                    'website-sort': true,
+                });
+                if (!json.place?.id) {
+                    throw new Error(`No BOM place found at the coordinates of BOM location [${config.bom}]`);
+                }
+                log.info(`BOM location [${config.bom}] is BOM place ${json.place.name}, ${json.place.state} (${json.place.id})`);
+                placeId = json.place.id;
+            }
+            // Not an ID like 'o6051889726'? Then search for it by name ('Ascot Vale' or 'Ascot Vale, VIC')
+            else if (!/^[a-z]?\d+$/i.test(bomPlace)) {
+                const [name, state] = bomPlace.split(',').map(part => part.trim());
+                const json = await this._fetchNewBOMAPI('locations/places/autocomplete', {
+                    name: name,
+                    limit: 10,
+                    'website-sort': true,
+                    'include-states': true,
+                    'include-districts': true,
+                });
+                const candidates = (json.candidates ?? []).filter(c => c.id && (!c.type || c.type === 'place'));
+                log.info(`BOM places matching [${bomPlace}] (use the ID as &bomplace to pin one):`);
+                candidates.forEach(c => log.info(`  ${c.id}: ${c.name}, ${c.state}`));
+                const inState = candidates.filter(c => !state || (c.state ?? "").toUpperCase() === state.toUpperCase());
+                const match = inState.find(c => (c.name ?? "").toLowerCase() === name.toLowerCase()) ?? inState[0];
+                if (!match) {
+                    throw new Error(`No BOM place found matching [${bomPlace}]`);
+                }
+                placeId = match.id;
+            }
+            const json = await this._fetchNewBOMAPI(`locations/places/details/place/${encodeURIComponent(placeId)}`, {
+                // Only stations that actually measure temperature
+                filter: 'nearby_type:bom_stn,elevation:300,capability:SENSOR_TEMPERATURE_DB,match_coastal_status:true',
+                radius: 100000,
+                nearby_limit: 10,
+            });
+            const place = json.place;
+            if (!place?.gridcells?.forecast || !place?.coordinate || !place?.location_hierarchy?.nearest?.id) {
+                throw new Error(`Incomplete BOM place details for [${placeId}]: ${JSON.stringify(json)}`);
+            }
+            this.bomPlace = place;
+            this.locationName = place.name;
+            this.locationLatitude = place.coordinate.latitude.toFixed(2);
+            this.locationLongitude = place.coordinate.longitude.toFixed(2);
+            log.info(`BOM place: ${place.name} (${place.id}), forecast grid ${place.gridcells.forecast.x},${place.gridcells.forecast.y}, ` +
+                     `station ${place.location_hierarchy.nearest.name} (${place.location_hierarchy.nearest.id}), ` +
+                     `precis area ${place.location_hierarchy.precis_fcst?.aac}`);
+        },
+
+        // Runs every update - observations, forecast, and (daily) sunrise/sunset, from the new BOM API
+        async updateUsingNewBOMAPI() {
+            if (!this.bomPlace) {
+                await this.updateBOMPlace();
+            }
+            const place = this.bomPlace;
+            const {x, y} = place.gridcells.forecast;
+            const timezone = place.timezone;
+            const stationId = place.location_hierarchy.nearest.id;
+            const precisArea = place.location_hierarchy.precis_fcst?.aac;
+
+            // Sunrise/sunset only changes daily
+            const astroIsCurrent = this.bomAstro && this.bomAstroFetchedOn === new Date().toDateString();
+            const [observations, forecast, texts, astro] = await Promise.all([
+                this._fetchNewBOMAPI(`observations/latest/${encodeURIComponent(stationId)}/atm/surf_air`, {include_qc_results: false}),
+                this._fetchNewBOMAPI(`forecasts/daily/${x}/${y}`, {timezone: timezone}),
+                // The outlook text is optional - we can describe the icon instead
+                precisArea
+                    ? this._fetchNewBOMAPI('forecasts/texts', {aac: precisArea, timezone: timezone}).catch(e => {
+                        log.warn(`No forecast text from the new BOM API: ${e}`);
+                        return null;
+                    })
+                    : null,
+                // Also optional - if it fails, keep any we have
+                astroIsCurrent ? null : this._fetchNewBOMAPI(`forecasts/astro/${place.coordinate.longitude}/${place.coordinate.latitude}`).catch(e => {
+                    log.warn(`No sunrise/sunset from the new BOM API: ${e}`);
+                    return null;
+                }),
+            ]);
+            log.info(JSON.stringify(observations));
+            log.info(JSON.stringify(forecast));
+            if (astro?.fcst?.daily?.length) {
+                this.bomAstro = astro.fcst.daily;
+                this.bomAstroFetchedOn = new Date().toDateString();
+            }
+
+            // Fail (and so move to the next weather source) if the core data isn't there at all
+            const obs = observations?.obs;
+            const daily = forecast?.fcst?.daily;
+            if (!obs || !Array.isArray(daily) || !daily.length) {
+                throw new Error("No observations or forecast data in the new BOM API responses");
+            }
+
+            // Observations
+            this.observations = observations;
+            this.observationsFetchedAt = new Date();
+            this._updateFields(['currentTemperature'], this._isNumber(obs.temp?.dry_bulb_1min_cel), () => {
+                this.currentTemperature = obs.temp.dry_bulb_1min_cel.toFixed(1) + '°';
+            });
+            // Feels like is legitimately null at times, so simply don't show it then
+            this.currentFeelsLike = this._isNumber(obs.temp?.apparent_1min_cel) ? obs.temp.apparent_1min_cel.toFixed(1) + '°' : "";
+            const rainSince9am = obs.precip?.since_0900lct_total_mm;
+            this._updateFields(['rainSince9am'], this._isNumber(rainSince9am), () => {
+                this.rainSince9am = rainSince9am + 'mm';
+            });
+
+            // Sunrise & sunset (needed for day/night icons, UV, and moon)
+            const todayAstro = this.bomAstro?.[this._todayIndex(this.bomAstro ?? [])]?.astro;
+            if (todayAstro?.sunrise_utc && todayAstro?.sunset_utc) {
+                this.sunrise = new Date(todayAstro.sunrise_utc);
+                this.sunset = new Date(todayAstro.sunset_utc);
+            }
+
+            // Forecast
+            this.forecast = forecast;
+            const todayIndex = this._todayIndex(daily);
+            const today = daily[todayIndex]?.atm?.surf_air ?? {};
+            const tomorrow = daily[todayIndex + 1]?.atm?.surf_air ?? {};
+            const todayText = (texts?.fcst?.daily ?? []).find(day => day.date_utc === daily[todayIndex].date_utc);
+            const shortText = todayText?.atm?.surf_air?.weather?.precis_text;
+            this._setBOMIconAndOutlook(shortText, mapBOMIconCodeToDescriptor[today.weather?.icon_code]);
+
+            // Rain - the BOM website shows the range from the 75% chance amount, to the 25% chance amount
+            const precip = today.precip ?? {};
+            const rainHigh = precip.exceeding_25percentchance_total_mm ?? precip.exceeding_50percentchance_total_mm;
+            const rainLow = precip.exceeding_75percentchance_total_mm ?? 0;
+            this._updateFields(['rainChance', 'rainAmount'], this._isNumber(precip.any_probability_percent), () => {
+                this.rainChance = Math.round(precip.any_probability_percent);
+                if (this._isNumber(rainHigh) && Math.round(rainHigh) > 0) {
+                    this.rainAmount = Math.max(0, Math.floor(rainLow)) + "-" + Math.round(rainHigh) + "mm";
+                }
+                else {
+                    // Instead of 5% of none, present it as 95% chance of no rain
+                    this.rainAmount = 'no rain';
+                    this.rainChance = 100 - this.rainChance;
+                }
+            });
+            this.forecastUVMax = this._isNumber(today.radiation?.uv_clear_sky_max_code) ? Math.round(today.radiation.uv_clear_sky_max_code) : "";
+
+            // High & low - show the next ones coming up: today's max until sunset, then tomorrow's,
+            // and today's (early morning) min until sunrise, then tonight's (i.e. tomorrow's)
+            const now = new Date();
+            const pick = (first, second) => this._isNumber(first) ? first : second;
+            const high = (this.sunset && now > this.sunset) ? pick(tomorrow.temp_max_cel, today.temp_max_cel) : pick(today.temp_max_cel, tomorrow.temp_max_cel);
+            const low = (this.sunrise && now < this.sunrise) ? pick(today.temp_min_cel, tomorrow.temp_min_cel) : pick(tomorrow.temp_min_cel, today.temp_min_cel);
+            this._updateFields(['forecastHigh', 'forecastLow'], this._isNumber(high) && this._isNumber(low), () => {
+                this.forecastHigh = Math.round(high) + '°';
+                this.forecastLow = Math.round(low) + '°';
+            });
+        },
+
+        // ********* CLASSIC BOM API (api.weather.bom.gov.au/v1)
 
         // Run only once at init, to get the location name, and latitude and longitude
         async updateLocation() {
@@ -635,44 +928,10 @@ window.weather = () => {
                     this.forecast = json;
                     /** @type {ForecastDayData} */
                     const todayForecast = this.forecast.data['0'];
-                    // Is it currently day or night?
                     // All UTC/ISO - e.g. 2023-02-03T19:38:01Z
-                    let now = new Date();
                     this.sunrise = new Date(todayForecast.astronomical.sunrise_time);
                     this.sunset = new Date(todayForecast.astronomical.sunset_time);
-                    let dayOrNight = '-night';
-                    // log.info("Now", now);
-                    // log.info("Sunrise", sunrise);
-                    // log.info("Sunset", sunset);
-                    if ( now > this.sunrise && now < this.sunset ) {
-                        dayOrNight = '-day';
-                    }
-                    // What is the general outlook?
-                    this.outlook = todayForecast.short_text;
-
-                    // Save the icon - we convert the short text and use that to get the icon, if we can
-                    // as sometimes the BOM will return an outlook of 'Sunny' but an icon of 'shower' if there is even
-                    // a small percentage of 0mm of rain or whatever.
-                    const slugify = s => (s ?? "")
-                      .toLowerCase()
-                      .replace(/\s+/g, "_")
-                      .replace(/[^\w-]/g, "")
-                      .trim();
-                    let iconFromShortText = slugify(this.outlook) + dayOrNight;
-                    log.info(`iconFromShortText is ${iconFromShortText}`);
-                    if (mapBOMConditionToWeatherIcon[iconFromShortText] !== undefined){
-                        this.icon = Alpine.store('config').svgAnimatedPath + mapBOMConditionToWeatherIcon[iconFromShortText];
-                        this.iconAlt = iconFromShortText;
-                        log.info(`Mapped BOM Short Text [${this.outlook}] -> [${iconFromShortText}] -> to actual icon ${this.icon}`)
-                    }
-                    else {
-                        let bomIconDescriptor = todayForecast.icon_descriptor + dayOrNight;
-                        this.icon = Alpine.store('config').svgAnimatedPath + mapBOMConditionToWeatherIcon[bomIconDescriptor];
-                        this.iconAlt = todayForecast.icon_descriptor;
-                        log.info(`Mapped BOM Icon Descriptor [${this.iconAlt}] -> [${bomIconDescriptor}] -> to actual icon ${this.icon}`)
-                    }
-                    // Clean up the outlook text
-
+                    this._setBOMIconAndOutlook(todayForecast.short_text, todayForecast.icon_descriptor);
 
                     // Rain (amount max is legitimately null when no rain is expected)
                     const rain = todayForecast.rain;

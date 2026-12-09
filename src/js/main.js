@@ -18,15 +18,19 @@ Alpine.store('config', {
         // Cosmetic Params
         this.size = urlParams.get('size') || 'large';
         // Weather Params
+        // BOM location for the classic (geohash) API
         this.bom = urlParams.get('bom') || false;
+        // BOM place for the new API - a place name (e.g. 'Ascot Vale, VIC') or a BOM place ID (e.g. 'o6051889726')
+        this.bomPlace = urlParams.get('bomplace') || false;
         this.uvStation = urlParams.get('uv');
         this.latitude = urlParams.get('latitude') || false;
         this.longitude = urlParams.get('longitude') || false;
         this.timezone = urlParams.get('timezone') || false;
         this.moon = urlParams.get('moon') || 'S';
         // Fall back to BOM weather for Ascot Vale, Victoria, Australia - if no weather location info provided
-        if (!this.bom && !this.latitude) {
+        if (!this.bom && !this.bomPlace && !this.latitude) {
             this.bom = 'r1r11df';
+            this.bomPlace = 'Ascot Vale, VIC';
         }
         // Media source - currently 'jellyfin' or 'kodi'
         this.mediaSource = urlParams.get('media-source') || 'kodi';
@@ -59,8 +63,9 @@ Alpine.store('config', {
         // Explicitly log the config / provide instructions
         log.info(`Display Size: ${this.size} (&size=small|medium|large, default large)`);
 
-        if (this.bom) {
-            log.info(`BOM Weather Location ID: ${this.bom} (&bom, default r1r11df - Ascot Vale, Victoria)`);
+        if (this.bom || this.bomPlace) {
+            log.info(`BOM Weather Place (new API): ${this.bomPlace} (&bomplace, default 'Ascot Vale, VIC')`);
+            log.info(`BOM Weather Location ID (classic API): ${this.bom} (&bom, default r1r11df - Ascot Vale, Victoria)`);
         } else {
             log.info(`OpenMeteo Weather Location Latitude: ${this.latitude}, Longitude: ${this.longitude}, Timezone: ${this.timezone} (&latitude, $longitude, &timezone)`);
         }
@@ -123,6 +128,7 @@ Alpine.store('config', {
     kodiWebUrl: false,
     kodiSSL: false,
     bom: false,
+    bomPlace: false,
     uvStation: false,
     latitude: false,
     longitude: false,

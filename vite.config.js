@@ -32,8 +32,24 @@ function copyMeteoconsPlugin() {
     }
 }
 
+// Proxy for the new BOM API, matching the nginx bom-api location (see README.md) - the BOM only accepts
+// browser requests from its own website, so these are passed on as if from there.
+const bomApiProxy = {
+  '/bom-api': {
+    target: 'https://api.bom.gov.au',
+    changeOrigin: true,
+    rewrite: (path) => path.replace(/^\/bom-api/, '/apikey/v1'),
+    headers: {
+      Origin: 'https://www.bom.gov.au',
+      Referer: 'https://www.bom.gov.au/',
+    },
+  },
+}
+
 export default {
   // base: '/deploy.kodidash',
+  server: { proxy: bomApiProxy },
+  preview: { proxy: bomApiProxy },
   build: {
     manifest: true,
     // minify: 'terser', // Slower, but trying for older iOS support

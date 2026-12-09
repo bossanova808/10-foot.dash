@@ -171,7 +171,21 @@ Build your URL arguments from those values, e.g.:
 
 If you *are* in Australia, then definitely use this approach - the BOM weather data is much more accurate, and it's also easier to set up.
 
-#### BOM Location ID (geohash)
+The dashboard tries the BOM's new API first, then its classic API, then falls back to [OpenMeteo](https://open-meteo.com/) - showing a note under the outlook when one of the fallbacks is in use: `(via BOM - classic)`, or `(via Open-Meteo fallback)` (no note means the new API is working normally).
+
+Give `bomplace` and/or `bom`.  A `bom` location on its own works with both APIs (the new API uses the BOM place at the same spot), while `bomplace` is only used by the new API, and takes priority there.
+
+(In December 2026 the BOM blocked the classic API, so `bomplace` is the one that matters for now).
+
+#### BOM Place (new API)
+
+`bomplace=` a BOM place name, optionally with its state, e.g. `bomplace=Kyneton, VIC` (or `bomplace=Kyneton%2C%20VIC` if your browser/kiosk app needs it encoded).  Default is `Ascot Vale, VIC`.
+
+The browser console lists the places matching your name, with their IDs - you can use an ID instead, e.g. `bomplace=o6051889726`, to pin down the exact place.
+
+The BOM only accepts browser requests to the new API from its own website, so the dashboard calls it through a small proxy on its own web server.  The public dashboard at `dash.bossanova808.net` has this already. If you host the dashboard yourself, add [nginx/bom-api.conf](nginx/bom-api.conf) to your nginx (instructions are in the file).  `npm run dev` proxies it automatically.
+
+#### BOM Location ID (classic API - geohash)
 
 `bom=` BOM location ID.  Default is `r1r11df` (Ascot Vale, Melbourne). 
 
@@ -321,7 +335,7 @@ Some full examples:
 
 Supplying your local Kodi machine's IP, the geohash for Kyneton, and setting the UI size to small:
 
-`https://dash.bossanova808.net/?kodi=192.168.1.51&bom=r1qsp5d&size=small`
+`https://dash.bossanova808.net/?kodi=192.168.1.51&bomplace=Kyneton, VIC&bom=r1qsp5d&size=small`
 
 Similar, but with auth for the Kodi webserver, and specifying a non-standard port (9999) for the Kodi JSON-rpc, and using OpenMeteo weather information:
 
