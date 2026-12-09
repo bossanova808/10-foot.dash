@@ -7,7 +7,7 @@
     <link rel="icon" href="/images/foot.png" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
-    <title>10-Foot Dash v4.5.0</title>
+    <title>10-Foot Dash v4.5.1</title>
     <!-- Imports Tailwind & let Vite know about it -->
     <link rel="stylesheet" href="src/css/style.css">
 </head>
@@ -47,6 +47,9 @@
                                   class="font-bold text-blue-200 font-mono whitespace-nowrap">
                                 <svg class="inline-block align-middle mt-1 h-[0.6em] w-[0.6em] pb-1 mr-[0.1em] fill-current" xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960"><path d="M750-614q-27 27-62 41t-70 14q-35 0-69-13.5T488-614l-75-75q-15-15-34-22.5t-39-7.5q-20 0-39 7.5T267-689l-75 75-57-57 75-75q27-27 61-40.5t69-13.5q35 0 68.5 13.5T469-746l75 75q16 16 35 23.5t39 7.5q20 0 39.5-7.5T693-671l75-75 57 57-75 75Zm0 200q-27 27-61.5 40.5T619-360q-35 0-69.5-13.5T488-414l-75-75q-15-15-34-22.5t-39-7.5q-20 0-39 7.5T267-489l-75 75-57-56 75-76q27-27 61-40.5t69-13.5q35 0 68.5 13.5T469-546l75 75q16 16 35 23.5t39 7.5q20 0 39.5-7.5T693-471l75-75 57 57-75 75Zm-1 200q-27 27-61 40.5T619-160q-35 0-69.5-13.5T488-214l-76-75q-15-15-34-22.5t-39-7.5q-20 0-39 7.5T266-289l-75 75-56-56 75-76q27-27 61-40.5t69-13.5q35 0 68.5 13.5T469-346l75 75q16 16 35.5 23.5T619-240q20 0 39-7.5t35-23.5l75-75 56 57-75 75Z"/></svg><span x-text="currentFeelsLike" class="inline-block align-middle"></span>
                             </div>
+                            <!-- Weather source note, small displays (no room under the outlook, but no feels like shown here) -->
+                            <div x-cloak x-show="$store.config.size==='small' && weatherSourceNote && $store.isAvailable.kodi === false && $store.isAvailable.jellyfin === false"
+                                 class="text-2xl italic text-gray-500 mt-2" x-text="weatherSourceNote"></div>
                         </div>
 
                     </div>
@@ -55,15 +58,19 @@
 
                     <div x-show="$store.isAvailable.weather === true && $store.isAvailable.kodi === false && $store.isAvailable.jellyfin === false" x-transition.duration.500ms>
 
+                        <!-- LEFT: a full height column, so the icon can shrink to fit between the outlook and the high/low -->
+                        <div class="absolute inset-y-0 left-0 flex flex-col">
+
                         <!-- TOP LEFT: Outlook description + icon -->
-                        <div class="absolute top-0 left-0 mt-4 ml-3 w-fit">
-                            <div x-show="outlook" :class="$store.config.textSmall" class="max-w-[55vw] font-semibold text-amber-200 ml-2" x-text="outlook"></div>
-                            <!-- Where the weather data is coming from (BOM new/classic API, or the Open-Meteo fallback) -->
-                            <div x-cloak x-show="weatherSourceNote" class="text-3xl italic text-gray-500 ml-2 mt-2" x-text="weatherSourceNote"></div>
+                        <div class="mt-4 ml-3 w-fit flex flex-col flex-1 min-h-0">
+                            <div x-show="outlook" :class="$store.config.textSmall" class="max-w-[55vw] line-clamp-3 leading-[1.15] pb-[0.12em] flex-none font-semibold text-amber-200 ml-2" x-text="outlook"></div>
+                            <!-- Weather source note, when a fallback is in use (BOM classic API, or Open-Meteo) - small displays show it top right instead -->
+                            <div x-cloak x-show="$store.config.size!=='small' && weatherSourceNote" class="text-3xl italic text-gray-500 ml-2 mt-2" x-text="weatherSourceNote"></div>
+                            <!-- Normally full size, but shrinks (keeping its shape) if e.g. a long outlook leaves less room -->
                             <div x-show="icon"
-                                 class="flex items-center justify-start overflow-visible ml-4 -mt-6"
-                                 :style="`width: ${$store.config.weatherIconSize}px; height: ${$store.config.weatherIconSize}px;`" >
-                                <img class="max-w-none scale-[1.0] origin-left"
+                                 class="flex min-h-0 overflow-visible ml-4 -mt-6"
+                                 :style="`height: ${$store.config.weatherIconSize}px;`" >
+                                <img class="h-full w-auto max-w-none"
                                      :src="icon"
                                      :alt="iconAlt"
                                      :height="$store.config.weatherIconSize"
@@ -72,7 +79,7 @@
                         </div>
 
                         <!-- BOTTOM LEFT: High / Low, UV, Moon Phase -->
-                        <div class="absolute bottom-0 left-0 ml-1 flex gap-6">
+                        <div class="ml-1 flex gap-6 flex-none">
 
                             <!-- Forthcoming High / Low  -->
                             <div>
@@ -116,6 +123,8 @@
                                     </div>
                                 </div>
                             </div>
+
+                        </div>
 
                         </div>
 

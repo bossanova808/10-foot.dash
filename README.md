@@ -181,7 +181,7 @@ Give `bomplace` and/or `bom`.  A `bom` location on its own works with both APIs 
 
 `bomplace=` a BOM place name, optionally with its state, e.g. `bomplace=Kyneton, VIC` (or `bomplace=Kyneton%2C%20VIC` if your browser/kiosk app needs it encoded).  Default is `Ascot Vale, VIC`.
 
-The browser console lists the places matching your name, with their IDs - you can use an ID instead, e.g. `bomplace=o6051889726`, to pin down the exact place.
+The browser console lists the places matching your name, with their IDs - you can use an ID instead, e.g. `bomplace=o2141205888` (Ascot Vale) or `bomplace=bvic_pt140` (Kyneton), to pin down the exact place.
 
 The BOM only accepts browser requests to the new API from its own website, so the dashboard calls it through a small proxy on its own web server.  The public dashboard at `dash.bossanova808.net` has this already. If you host the dashboard yourself, add [nginx/bom-api.conf](nginx/bom-api.conf) to your nginx (instructions are in the file).  `npm run dev` proxies it automatically.
 

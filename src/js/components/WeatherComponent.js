@@ -717,8 +717,8 @@ window.weather = () => {
                 log.info(`BOM location [${config.bom}] is BOM place ${json.place.name}, ${json.place.state} (${json.place.id})`);
                 placeId = json.place.id;
             }
-            // Not an ID like 'o6051889726'? Then search for it by name ('Ascot Vale' or 'Ascot Vale, VIC')
-            else if (!/^[a-z]?\d+$/i.test(bomPlace)) {
+            // Not an ID like 'o2141205888' or 'bvic_pt140'? Then search for it by name ('Ascot Vale' or 'Ascot Vale, VIC')
+            else if (!/^[a-z_]*\d+$/i.test(bomPlace)) {
                 const [name, state] = bomPlace.split(',').map(part => part.trim());
                 const json = await this._fetchNewBOMAPI('locations/places/autocomplete', {
                     name: name,
