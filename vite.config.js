@@ -32,24 +32,20 @@ function copyMeteoconsPlugin() {
     }
 }
 
-// Proxy for the new BOM API, matching the nginx bom-api location (see README.md) - the BOM only accepts
-// browser requests from its own website, so these are passed on as if from there.
-const bomApiProxy = {
-  '/bom-api': {
-    target: 'https://api.bom.gov.au',
+// The (optional) Australian weather service, as nginx's /weather-api/ location does in production (see README.md) -
+// run it locally on port 8080, or set WEATHER_API to where it is.  Without it, the dashboard falls back to Open-Meteo.
+const weatherApiProxy = {
+  '/weather-api': {
+    target: process.env.WEATHER_API || 'http://localhost:8080',
     changeOrigin: true,
-    rewrite: (path) => path.replace(/^\/bom-api/, '/apikey/v1'),
-    headers: {
-      Origin: 'https://www.bom.gov.au',
-      Referer: 'https://www.bom.gov.au/',
-    },
+    rewrite: (path) => path.replace(/^\/weather-api/, ''),
   },
 }
 
 export default {
   // base: '/deploy.kodidash',
-  server: { proxy: bomApiProxy },
-  preview: { proxy: bomApiProxy },
+  server: { proxy: weatherApiProxy },
+  preview: { proxy: weatherApiProxy },
   build: {
     manifest: true,
     // minify: 'terser', // Slower, but trying for older iOS support

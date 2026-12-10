@@ -7,6 +7,11 @@
 - On small displays, show the weather source note top right (under the temperature), as there's no room under the outlook
 - Shrink the weather icon to fit when a long outlook leaves less room, and cap the outlook at 3 lines
 - Version 4.5.1
+- Configure the location with `latitude=` & `longitude=` - Australian locations get BOM weather, anywhere else Open-Meteo (`bomplace=` & `bom=` still work, see 'Legacy Location Parameters' in the README)
+- Australian weather now comes from a weather service on the dashboard's web server (/weather-api/), which uses the BOM's APIs, then its FTP products, then Open-Meteo - replacing the /bom-api/ proxy and the in-browser BOM code.  Without the service (e.g. self-hosted), Open-Meteo is used
+- Current UV now comes from the nearest ARPANSA UV monitor (or Open-Meteo's modelled UV) automatically - `uv=` is no longer needed
+- Hide the max. UV when there isn't one
+- Version 4.6.0
 
 2026-12-09
 - Automatically fall back to Open-Meteo when the BOM fails (e.g. the BOM API returning 403s), showing 'via Open-Meteo' while it does - switches back once the BOM recovers

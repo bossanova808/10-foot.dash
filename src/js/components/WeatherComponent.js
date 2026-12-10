@@ -4,77 +4,8 @@ import "../utils/logger.js"
 
 const log = logger('WeatherComponent.js');
 
-/**
- * Location API Response Type
- * @typedef {{
- *   name: string,
- *   data: {
- *     latitude: number,
- *     longitude: number
- *   }
- * }} LocationResponse
- */
-
-/**
- * Observations API Response Type
- * @typedef {{
- *   metadata: {
- *     response_timestamp: string
- *   },
- *   data: {
- *     temp: number,
- *     temp_feels_like: number|null,
- *     rain_since_9am: number
- *   }
- * }} ObservationsResponse
- */
-
-/**
- * Forecast Day Data Type
- * @typedef {{
- *   astronomical: {
- *     sunrise_time: string,
- *     sunset_time: string
- *   },
- *   short_text: string,
- *   icon_descriptor: string,
- *   rain: {
- *     chance: number,
- *     amount: {
- *       min: number,
- *       max: number|null
- *     }
- *   },
- *   uv: {
- *     max_index: number
- *   },
- *   now: {
- *     temp_now: number,
- *     temp_later: number,
- *     now_label: string,
- *     later_label: string
- *   }
- * }} ForecastDayData
- */
-
-/**
- * Forecast API Response Type
- * @typedef {{
- *   data: {
- *     '0': ForecastDayData,
- *     '1': ForecastDayData,
- *     '2': ForecastDayData,
- *     '3': ForecastDayData,
- *     '4': ForecastDayData,
- *     '5': ForecastDayData,
- *     '6': ForecastDayData
- *   }
- * }} ForecastResponse
- */
-
-
 // BOM location IDs are geohashes, so they give us coordinates for the Open-Meteo fallback,
-// even when the BOM can't be reached at all.  Returns null if not a valid geohash.
+// even when the weather service can't be reached at all.  Returns null if not a valid geohash.
 function geohashToLatLon(geohash) {
     const base32 = '0123456789bcdefghjkmnpqrstuvwxyz';
     const lat = [-90, 90];
@@ -132,39 +63,19 @@ const mapBOMConditionToWeatherIcon = {
     "windy-night": "windsock.svg",
 }
 
-// New BOM API forecasts give a numeric icon code - map these to the (classic API) icon descriptors above.
-// See e.g. forecast_icon_code in http://www.bom.gov.au/schema/v1.7/product.xsd
-const mapBOMIconCodeToDescriptor = {
-    1: "sunny",
-    2: "clear",
-    3: "partly_cloudy",
-    4: "cloudy",
-    6: "hazy",
-    8: "light_rain",
-    9: "windy",
-    10: "fog",
-    11: "shower",
-    12: "rain",
-    13: "dusty",
-    14: "frost",
-    15: "snow",
-    16: "storm",
-    17: "light_shower",
-    18: "heavy_shower",
-    19: "tropical_cyclone",
+// The weather service (Australia only) on the dashboard's own web server - see README.md.
+// It gets the weather from the BOM (its new API, classic API, then FTP products), falling back to Open-Meteo,
+// and the current UV from ARPANSA.  The BOM icon descriptors above are the ones it uses.
+const weatherApiBase = '/weather-api';
+
+// The service only covers Australia (roughly - incl. Tasmania, Norfolk & Lord Howe Islands)
+function inAustralia(latitude, longitude) {
+    return latitude >= -45 && latitude <= -9 && longitude >= 110 && longitude <= 170;
 }
 
-// The new BOM API is called via a proxy on the dashboard's own web server (nginx, or Vite's dev server) -
-// the BOM only accepts browser requests from its own website.  See README.md.
-const bomNewApiBase = '/bom-api';
-
-// Where the weather data actually came from - shown under the outlook when it's not the usual source,
-// so it's easy to see what is going on
+// Shown under the outlook when the weather isn't from the usual source (the weather service gives its own note)
 const mapWeatherSourceToNote = {
-    "bom_new": "",
-    "bom_classic": "(via BOM - classic)",
     "open_meteo_fallback": "(via Open-Meteo fallback)",
-    "open_meteo": "",
 }
 
 const mapMoonPhaseToWeatherIcon = {
@@ -364,10 +275,10 @@ window.weather = () => {
         // Where the current weather data came from - see mapWeatherSourceToNote
         weatherSource: "",
         weatherSourceNote: "",
-        // New BOM API place details (looked up once) and sunrise/sunset data (looked up daily)
-        bomPlace: null,
-        bomAstro: null,
-        bomAstroFetchedOn: "",
+        // The coordinates of the weather service's location, for the Open-Meteo fallback
+        serviceLocation: null,
+        // Set if the web server has no weather service - see updateWeather()
+        noWeatherService: false,
 
         // 'Private' methods
 
@@ -399,7 +310,9 @@ window.weather = () => {
         // Fail clearly on HTTP errors (e.g. the BOM's CDN returning a 403 HTML page), rather than with a JSON parse error
         _checkedJSON(response) {
             if (!response.ok) {
-                throw new Error(`HTTP ${response.status} from ${response.url}`);
+                const error = new Error(`HTTP ${response.status} from ${response.url}`);
+                error.status = response.status;
+                throw error;
             }
             return response.json();
         },
@@ -432,7 +345,7 @@ window.weather = () => {
             this.rainChance = "";
             this.rainAmount = "";
             this.rainSince9am = "";
-            // set by updateUV()
+            // (UV is set by updateUsingWeatherService())
             this.uvNow = "";
             this.showUV = false;
             // set by updateMoon()
@@ -446,25 +359,15 @@ window.weather = () => {
             this._setWeatherSource("");
         },
 
-        _setWeatherSource(source) {
+        _setWeatherSource(source, note) {
             if (source && source !== this.weatherSource) {
                 log.info(`Weather source is now: ${source}`);
             }
             this.weatherSource = source;
-            this.weatherSourceNote = mapWeatherSourceToNote[source] ?? "";
+            this.weatherSourceNote = note ?? mapWeatherSourceToNote[source] ?? "";
         },
 
-        // Today's forecast/astro entry: the latest one starting before now (each starts at local midnight)
-        _todayIndex(daily) {
-            const now = new Date();
-            let index = 0;
-            daily.forEach((day, i) => {
-                if (new Date(day.date_utc) <= now) index = i;
-            });
-            return index;
-        },
-
-        // Sets the icon & outlook, from a BOM forecast's short text & icon descriptor (classic & new API)
+        // Sets the icon & outlook, from a forecast's short text & (BOM) icon descriptor
         _setBOMIconAndOutlook(shortText, iconDescriptor) {
             // Is it currently day or night?
             const now = new Date();
@@ -501,7 +404,10 @@ window.weather = () => {
         init() {
             log.info("WeatherComponent init");
 
-            const weatherService = (Alpine.store('config').bomPlace || Alpine.store('config').bom) ? "bom" : "open_meteo";
+            // Australian locations use the weather service (the BOM), anywhere else Open-Meteo
+            const config = Alpine.store('config');
+            const hasCoordinates = config.latitude !== false && config.longitude !== false;
+            const weatherService = (hasCoordinates ? inAustralia(config.latitude, config.longitude) : (config.bomPlace || config.bom)) ? "bom" : "open_meteo";
 
             // Pre-cache the icons the configured weather service can use, for quicker swaps
             // (a Set, as some icons are mapped from multiple conditions).
@@ -564,54 +470,37 @@ window.weather = () => {
             // The service actually used this time - the BOM falls back to Open-Meteo if it fails
             let activeService = weatherService;
 
-            // Are we using Australian BOM data?
-            // Try the new BOM API, then the classic one, then fall back to Open-Meteo
+            // Are we using Australian BOM data?  That's from the weather service - or Open-Meteo if it fails
             if (weatherService==="bom") {
                 const config = Alpine.store('config');
-                const bomSources = [];
-                // (The new API uses &bomplace, or else the place at the classic &bom location)
-                bomSources.push(["bom_new", () => this.updateUsingNewBOMAPI()]);
-                if (config.bom) {
-                    bomSources.push(["bom_classic", async () => {
-                        // Location is only needed once - keep trying each update until we have it
-                        if (!this.location) {
-                            await this.updateLocation();
-                        }
-                        await this.updateObservations();
-                        await this.updateForecast();
-                    }]);
-                }
-                let bomSucceeded = false;
-                for (const [source, update] of bomSources) {
-                    try {
-                        log.info(`Getting weather from: ${source}`);
-                        await update();
-                        this._setWeatherSource(source);
-                        this.showRainSince9am = true;
-                        bomSucceeded = true;
-                        break;
+                try {
+                    if (this.noWeatherService) {
+                        throw new Error("No weather service on this web server");
                     }
-                    catch (e) {
-                        log.error(`Error fetching weather from ${source}.`);
+                    await this.updateUsingWeatherService();
+                }
+                catch (e) {
+                    // No weather service at all (e.g. a self-hosted dashboard)?  Then just use Open-Meteo from now on,
+                    // without the fallback note
+                    if (e.status === 404 && !this.noWeatherService) {
+                        log.warn("There's no weather service on this web server - using Open-Meteo (see README.md)");
+                        this.noWeatherService = true;
+                    }
+                    if (!this.noWeatherService) {
+                        log.error("Couldn't get weather from the weather service - falling back to Open-Meteo.")
                         log.error(e);
                     }
-                }
-                if (!bomSucceeded) {
-                    log.error("Couldn't get weather from the BOM - falling back to Open-Meteo.")
                     activeService = "open_meteo";
-                    // Use the coordinates from a BOM location if we have them, otherwise decode the classic BOM
-                    // location ID (a geohash), so this works even if the BOM has been unreachable since startup
-                    const coordinates = this.bomPlace
-                        ? {latitude: this.bomPlace.coordinate.latitude, longitude: this.bomPlace.coordinate.longitude}
-                        : this.location
-                            ? {latitude: this.location.data.latitude, longitude: this.location.data.longitude}
-                            : geohashToLatLon(config.bom);
+                    // The configured coordinates, or else the service's last location if we have it, or else decode the
+                    // legacy BOM location ID (a geohash) - so this works even if the service has been unreachable since startup
+                    const configured = (config.latitude !== false && config.longitude !== false) ? {latitude: config.latitude, longitude: config.longitude} : null;
+                    const coordinates = configured ?? this.serviceLocation ?? geohashToLatLon(config.bom);
                     try {
                         if (!coordinates) {
                             throw new Error(`Can't get coordinates for the fallback from BOM place [${config.bomPlace}] or location [${config.bom}]`);
                         }
                         await this.updateForecastAndObservationsUsingOpenMeteo(coordinates.latitude, coordinates.longitude);
-                        this._setWeatherSource("open_meteo_fallback");
+                        this._setWeatherSource(this.noWeatherService ? "open_meteo" : "open_meteo_fallback");
                     }
                     catch (e) {
                         log.error("Error fetching weather from the Open-Meteo fallback too.")
@@ -642,21 +531,6 @@ window.weather = () => {
             // Data below here is less essential so don't block availability
             // ***
 
-            // No UV while on the fallback (no BOM sunrise/sunset to know when it's daytime)
-            if (this.weatherSource !== "open_meteo_fallback") {
-                try{
-                    await this.updateUV();
-                }
-                catch (e) {
-                    log.error("Error fetching UV.")
-                    log.error(e);
-                    // return;
-                }
-            }
-            else {
-                this.showUV = false;
-            }
-
             try{
                 await this.updateMoon(activeService);
             }
@@ -675,167 +549,75 @@ window.weather = () => {
             }
         },
 
-        // ********* NEW BOM API (api.bom.gov.au/apikey/v1, via the bom-api proxy)
-        // See https://github.com/bremor/bureau_of_meteorology/blob/main/api%20doc/NewAPI.md
+        // ********* WEATHER SERVICE (Australia)
 
-        async _fetchNewBOMAPI(path, params = {}) {
-            const query = new URLSearchParams(params).toString();
-            const url = `${bomNewApiBase}/${path}${query ? '?' + query : ''}`;
-            log.info(`Calling new BOM API: ${url}`);
+        // Everything from one request - see weatherApiBase above.  The service's JSON is auweather's weather dict:
+        // observations, forecast.days (today first), uv_now, location, sources, and a note when it's falling back.
+        async updateUsingWeatherService() {
+            const config = Alpine.store('config');
+            // Coordinates - or the legacy BOM place or location (geohash)
+            const params = (config.latitude !== false && config.longitude !== false)
+                ? {lat: config.latitude, lon: config.longitude}
+                : config.bomPlace ? {place: String(config.bomPlace).trim()} : {geohash: config.bom};
+            const url = `${weatherApiBase}/weather?${new URLSearchParams(params)}`;
+            log.info(`Getting weather from the weather service: ${url}`);
             const response = await fetch(url, {
                 method: 'GET',
                 headers: {
                     'Accept': 'application/json',
                 },
             });
-            return this._checkedJSON(response);
-        },
+            const weather = await this._checkedJSON(response);
+            log.info(JSON.stringify(weather));
 
-        // Run until it succeeds once - resolves &bomplace (a place name, or a place ID), or failing that the classic
-        // &bom geohash, to the BOM's place details, which give us the forecast grid cell, the nearest observation
-        // station, the timezone and the coordinates.
-        async updateBOMPlace() {
-            const config = Alpine.store('config');
-            const bomPlace = String(config.bomPlace || "").trim();
-            let placeId = bomPlace;
-            // No &bomplace? Then find the place at the classic location's coordinates, as the BOM website's
-            // 'use my location' does (the geohash decodes to coordinates)
-            if (!bomPlace) {
-                const coordinates = geohashToLatLon(config.bom);
-                if (!coordinates) {
-                    throw new Error(`Can't get coordinates from BOM location [${config.bom}]`);
-                }
-                const json = await this._fetchNewBOMAPI('locations/places/search', {
-                    coordinate: `"${coordinates.longitude.toFixed(3)},${coordinates.latitude.toFixed(3)}"`,
-                    filter: 'type:place,nearby_type:bom_stn',
-                    radius: 100000,
-                    'website-sort': true,
-                });
-                if (!json.place?.id) {
-                    throw new Error(`No BOM place found at the coordinates of BOM location [${config.bom}]`);
-                }
-                log.info(`BOM location [${config.bom}] is BOM place ${json.place.name}, ${json.place.state} (${json.place.id})`);
-                placeId = json.place.id;
+            // Fail (and so fall back to Open-Meteo) if the core data isn't there at all
+            const obs = weather.observations;
+            const days = weather.forecast?.days;
+            if (!obs && !days?.length) {
+                throw new Error(`No observations or forecast from the weather service: ${JSON.stringify(weather.errors)}`);
             }
-            // Not an ID like 'o2141205888' or 'bvic_pt140'? Then search for it by name ('Ascot Vale' or 'Ascot Vale, VIC')
-            else if (!/^[a-z_]*\d+$/i.test(bomPlace)) {
-                const [name, state] = bomPlace.split(',').map(part => part.trim());
-                const json = await this._fetchNewBOMAPI('locations/places/autocomplete', {
-                    name: name,
-                    limit: 10,
-                    'website-sort': true,
-                    'include-states': true,
-                    'include-districts': true,
-                });
-                const candidates = (json.candidates ?? []).filter(c => c.id && (!c.type || c.type === 'place'));
-                log.info(`BOM places matching [${bomPlace}] (use the ID as &bomplace to pin one):`);
-                candidates.forEach(c => log.info(`  ${c.id}: ${c.name}, ${c.state}`));
-                const inState = candidates.filter(c => !state || (c.state ?? "").toUpperCase() === state.toUpperCase());
-                const match = inState.find(c => (c.name ?? "").toLowerCase() === name.toLowerCase()) ?? inState[0];
-                if (!match) {
-                    throw new Error(`No BOM place found matching [${bomPlace}]`);
-                }
-                placeId = match.id;
+            const location = weather.location ?? {};
+            if (this._isNumber(location.latitude) && this._isNumber(location.longitude)) {
+                this.serviceLocation = {latitude: location.latitude, longitude: location.longitude};
+                this.locationLatitude = location.latitude.toFixed(2);
+                this.locationLongitude = location.longitude.toFixed(2);
             }
-            const json = await this._fetchNewBOMAPI(`locations/places/details/place/${encodeURIComponent(placeId)}`, {
-                // Only stations that actually measure temperature
-                filter: 'nearby_type:bom_stn,elevation:300,capability:SENSOR_TEMPERATURE_DB,match_coastal_status:true',
-                radius: 100000,
-                nearby_limit: 10,
-            });
-            const place = json.place;
-            if (!place?.gridcells?.forecast || !place?.coordinate || !place?.location_hierarchy?.nearest?.id) {
-                throw new Error(`Incomplete BOM place details for [${placeId}]: ${JSON.stringify(json)}`);
-            }
-            this.bomPlace = place;
-            this.locationName = place.name;
-            this.locationLatitude = place.coordinate.latitude.toFixed(2);
-            this.locationLongitude = place.coordinate.longitude.toFixed(2);
-            log.info(`BOM place: ${place.name} (${place.id}), forecast grid ${place.gridcells.forecast.x},${place.gridcells.forecast.y}, ` +
-                     `station ${place.location_hierarchy.nearest.name} (${place.location_hierarchy.nearest.id}), ` +
-                     `precis area ${place.location_hierarchy.precis_fcst?.aac}`);
-        },
-
-        // Runs every update - observations, forecast, and (daily) sunrise/sunset, from the new BOM API
-        async updateUsingNewBOMAPI() {
-            if (!this.bomPlace) {
-                await this.updateBOMPlace();
-            }
-            const place = this.bomPlace;
-            const {x, y} = place.gridcells.forecast;
-            const timezone = place.timezone;
-            const stationId = place.location_hierarchy.nearest.id;
-            const precisArea = place.location_hierarchy.precis_fcst?.aac;
-
-            // Sunrise/sunset only changes daily
-            const astroIsCurrent = this.bomAstro && this.bomAstroFetchedOn === new Date().toDateString();
-            const [observations, forecast, texts, astro] = await Promise.all([
-                this._fetchNewBOMAPI(`observations/latest/${encodeURIComponent(stationId)}/atm/surf_air`, {include_qc_results: false}),
-                this._fetchNewBOMAPI(`forecasts/daily/${x}/${y}`, {timezone: timezone}),
-                // The outlook text is optional - we can describe the icon instead
-                precisArea
-                    ? this._fetchNewBOMAPI('forecasts/texts', {aac: precisArea, timezone: timezone}).catch(e => {
-                        log.warn(`No forecast text from the new BOM API: ${e}`);
-                        return null;
-                    })
-                    : null,
-                // Also optional - if it fails, keep any we have
-                astroIsCurrent ? null : this._fetchNewBOMAPI(`forecasts/astro/${place.coordinate.longitude}/${place.coordinate.latitude}`).catch(e => {
-                    log.warn(`No sunrise/sunset from the new BOM API: ${e}`);
-                    return null;
-                }),
-            ]);
-            log.info(JSON.stringify(observations));
-            log.info(JSON.stringify(forecast));
-            if (astro?.fcst?.daily?.length) {
-                this.bomAstro = astro.fcst.daily;
-                this.bomAstroFetchedOn = new Date().toDateString();
-            }
-
-            // Fail (and so move to the next weather source) if the core data isn't there at all
-            const obs = observations?.obs;
-            const daily = forecast?.fcst?.daily;
-            if (!obs || !Array.isArray(daily) || !daily.length) {
-                throw new Error("No observations or forecast data in the new BOM API responses");
-            }
+            this.locationName = location.name ?? "";
+            this._setWeatherSource(weather.sources?.forecast ?? weather.sources?.observations, weather.note ?? "");
 
             // Observations
-            this.observations = observations;
+            this.observations = obs;
             this.observationsFetchedAt = new Date();
-            this._updateFields(['currentTemperature'], this._isNumber(obs.temp?.dry_bulb_1min_cel), () => {
-                this.currentTemperature = obs.temp.dry_bulb_1min_cel.toFixed(1) + '°';
+            this._updateFields(['currentTemperature'], this._isNumber(obs?.temp), () => {
+                this.currentTemperature = obs.temp.toFixed(1) + '°';
             });
             // Feels like is legitimately null at times, so simply don't show it then
-            this.currentFeelsLike = this._isNumber(obs.temp?.apparent_1min_cel) ? obs.temp.apparent_1min_cel.toFixed(1) + '°' : "";
-            const rainSince9am = obs.precip?.since_0900lct_total_mm;
-            this._updateFields(['rainSince9am'], this._isNumber(rainSince9am), () => {
-                this.rainSince9am = rainSince9am + 'mm';
+            this.currentFeelsLike = this._isNumber(obs?.feels_like) ? obs.feels_like.toFixed(1) + '°' : "";
+            // (Only measured rain - not Open-Meteo's modelled amount)
+            this.showRainSince9am = weather.sources?.observations !== 'open_meteo';
+            this._updateFields(['rainSince9am'], this._isNumber(obs?.rain_since_9am), () => {
+                this.rainSince9am = obs.rain_since_9am + 'mm';
             });
 
-            // Sunrise & sunset (needed for day/night icons, UV, and moon)
-            const todayAstro = this.bomAstro?.[this._todayIndex(this.bomAstro ?? [])]?.astro;
-            if (todayAstro?.sunrise_utc && todayAstro?.sunset_utc) {
-                this.sunrise = new Date(todayAstro.sunrise_utc);
-                this.sunset = new Date(todayAstro.sunset_utc);
-            }
-
             // Forecast
-            this.forecast = forecast;
-            const todayIndex = this._todayIndex(daily);
-            const today = daily[todayIndex]?.atm?.surf_air ?? {};
-            const tomorrow = daily[todayIndex + 1]?.atm?.surf_air ?? {};
-            const todayText = (texts?.fcst?.daily ?? []).find(day => day.date_utc === daily[todayIndex].date_utc);
-            const shortText = todayText?.atm?.surf_air?.weather?.precis_text;
-            this._setBOMIconAndOutlook(shortText, mapBOMIconCodeToDescriptor[today.weather?.icon_code]);
+            this.forecast = weather.forecast;
+            const today = days?.[0] ?? {};
+            const tomorrow = days?.[1] ?? {};
 
-            // Rain - the BOM website shows the range from the 75% chance amount, to the 25% chance amount
-            const precip = today.precip ?? {};
-            const rainHigh = precip.exceeding_25percentchance_total_mm ?? precip.exceeding_50percentchance_total_mm;
-            const rainLow = precip.exceeding_75percentchance_total_mm ?? 0;
-            this._updateFields(['rainChance', 'rainAmount'], this._isNumber(precip.any_probability_percent), () => {
-                this.rainChance = Math.round(precip.any_probability_percent);
-                if (this._isNumber(rainHigh) && Math.round(rainHigh) > 0) {
-                    this.rainAmount = Math.max(0, Math.floor(rainLow)) + "-" + Math.round(rainHigh) + "mm";
+            // Sunrise & sunset (needed for day/night icons, UV, and moon)
+            if (today.sunrise && today.sunset) {
+                this.sunrise = new Date(today.sunrise);
+                this.sunset = new Date(today.sunset);
+            }
+            this._setBOMIconAndOutlook(today.short_text, today.descriptor);
+
+            // Rain - a range, e.g. the BOM website's from the 75% chance amount, to the 25% chance amount
+            this._updateFields(['rainChance', 'rainAmount'], this._isNumber(today.rain_chance), () => {
+                this.rainChance = Math.round(today.rain_chance);
+                if (this._isNumber(today.rain_max) && Math.round(today.rain_max) > 0) {
+                    const low = Math.max(0, Math.floor(today.rain_min ?? 0));
+                    const high = Math.round(today.rain_max);
+                    this.rainAmount = (low === high ? high : low + "-" + high) + "mm";
                 }
                 else {
                     // Instead of 5% of none, present it as 95% chance of no rain
@@ -843,133 +625,27 @@ window.weather = () => {
                     this.rainChance = 100 - this.rainChance;
                 }
             });
-            this.forecastUVMax = this._isNumber(today.radiation?.uv_clear_sky_max_code) ? Math.round(today.radiation.uv_clear_sky_max_code) : "";
+
+            // UV - the forecast max, and the current measured (ARPANSA) or modelled value, shown during the day
+            this.forecastUVMax = this._isNumber(today.uv_index) ? Math.round(today.uv_index) : "";
+            const uvNow = weather.uv_now?.index;
+            this.uvNow = this._isNumber(uvNow) ? Math.round(uvNow) : "";
+            const now = new Date();
+            const isDay = this.sunrise && this.sunset && now > this.sunrise && now < this.sunset;
+            this.showUV = Boolean(isDay && this.uvNow !== "");
 
             // High & low - show the next ones coming up: today's max until sunset, then tomorrow's,
             // and today's (early morning) min until sunrise, then tonight's (i.e. tomorrow's)
-            const now = new Date();
             const pick = (first, second) => this._isNumber(first) ? first : second;
-            const high = (this.sunset && now > this.sunset) ? pick(tomorrow.temp_max_cel, today.temp_max_cel) : pick(today.temp_max_cel, tomorrow.temp_max_cel);
-            const low = (this.sunrise && now < this.sunrise) ? pick(today.temp_min_cel, tomorrow.temp_min_cel) : pick(tomorrow.temp_min_cel, today.temp_min_cel);
+            const high = (this.sunset && now > this.sunset) ? pick(tomorrow.temp_max, today.temp_max) : pick(today.temp_max, tomorrow.temp_max);
+            const low = (this.sunrise && now < this.sunrise) ? pick(today.temp_min, tomorrow.temp_min) : pick(tomorrow.temp_min, today.temp_min);
             this._updateFields(['forecastHigh', 'forecastLow'], this._isNumber(high) && this._isNumber(low), () => {
                 this.forecastHigh = Math.round(high) + '°';
                 this.forecastLow = Math.round(low) + '°';
             });
         },
 
-        // ********* CLASSIC BOM API (api.weather.bom.gov.au/v1)
-
-        // Run only once at init, to get the location name, and latitude and longitude
-        async updateLocation() {
-            let locationsURL = `https://api.weather.bom.gov.au/v1/locations/${Alpine.store('config').bom}`;
-            return await fetch(locationsURL, {
-                method: 'GET',
-                headers: {
-                    'Accept': 'application/json',
-                },
-            })
-                .then(response => this._checkedJSON(response))
-                .then(json => {
-                    log.info(JSON.stringify(json));
-                    /** @type {LocationResponse} */
-                    this.location = json;
-                    this.locationLatitude = this.location.data.latitude.toFixed(2);
-                    this.locationLongitude = this.location.data.longitude.toFixed(2);
-                    this.locationName = this.location.name;
-                })
-        },
-
-        // Runs every update to get the current observation data
-        async updateObservations() {
-            let observationsURL = `https://api.weather.bom.gov.au/v1/locations/${Alpine.store('config').bom.substring(0,6)}/observations`;
-            return await fetch(observationsURL, {
-                method: 'GET',
-                headers: {
-                    'Accept': 'application/json',
-                },
-            })
-                .then(response => this._checkedJSON(response))
-                .then(json => {
-                    log.info(JSON.stringify(json));
-                    /** @type {ObservationsResponse} */
-                    this.observations = json;
-                    // Use this to keep track of when we last got observations, in case of network drop etc.
-                    this.observationsFetchedAt =  new Date(this.observations.metadata.response_timestamp);
-                    const data = this.observations.data;
-                    this._updateFields(['currentTemperature'], this._isNumber(data.temp), () => {
-                        this.currentTemperature = data.temp.toFixed(1) + '°';
-                    });
-                    // Feels like is legitimately null at times, so simply don't show it then
-                    if (this._isNumber(data.temp_feels_like)) {
-                        this.currentFeelsLike = data.temp_feels_like.toFixed(1) + '°';
-                    }
-                    else {
-                        this.currentFeelsLike = "";
-                    }
-                    this._updateFields(['rainSince9am'], this._isNumber(data.rain_since_9am), () => {
-                        this.rainSince9am = data.rain_since_9am + 'mm';
-                    });
-                })
-        },
-
-        // Runs every update to get the current forecast data
-        async updateForecast() {
-            let forecastUrl = `https://api.weather.bom.gov.au/v1/locations/${Alpine.store('config').bom}/forecasts/daily`
-            return await fetch(forecastUrl, {
-                method: 'GET',
-                headers: {
-                    'Accept': 'application/json',
-                },
-            })
-                .then(response => this._checkedJSON(response))
-                .then(json => {
-                    log.info(JSON.stringify(json));
-                    /** @type {ForecastResponse} */
-                    this.forecast = json;
-                    /** @type {ForecastDayData} */
-                    const todayForecast = this.forecast.data['0'];
-                    // All UTC/ISO - e.g. 2023-02-03T19:38:01Z
-                    this.sunrise = new Date(todayForecast.astronomical.sunrise_time);
-                    this.sunset = new Date(todayForecast.astronomical.sunset_time);
-                    this._setBOMIconAndOutlook(todayForecast.short_text, todayForecast.icon_descriptor);
-
-                    // Rain (amount max is legitimately null when no rain is expected)
-                    const rain = todayForecast.rain;
-                    const rainValid = this._isNumber(rain?.chance)
-                        && (rain?.amount?.max === null || (this._isNumber(rain?.amount?.min) && this._isNumber(rain?.amount?.max)));
-                    this._updateFields(['rainChance', 'rainAmount'], rainValid, () => {
-                        this.rainChance = rain.chance;
-                        if (rain.amount.max !== null)
-                        {
-                            this.rainAmount = rain.amount.min + "-" + rain.amount.max + "mm";
-                        }
-                        else {
-                            // Instead of 5% of none, present it as 95% chance of no rain
-                            this.rainAmount = 'no rain';
-                            this.rainChance = 100 - this.rainChance;
-                        }
-                    });
-                    this.forecastUVMax = todayForecast.uv.max_index;
-                    // Max and Min
-                    const forecastNow = todayForecast.now;
-                    const highLowValid = this._isNumber(forecastNow?.temp_now) && this._isNumber(forecastNow?.temp_later);
-                    this._updateFields(['forecastHigh', 'forecastLow'], highLowValid, () => {
-                        this.forecastLow = forecastNow.temp_later;
-                        this.forecastLowText = forecastNow.later_label;
-                        this.forecastHigh = forecastNow.temp_now;
-                        this.forecastHighText = forecastNow.now_label;
-
-                        // Hack to deal with the bizarre BOM API 'Now' behaviour...API design fail...
-                        if (this.forecastLow > this.forecastHigh){
-                            let temp = this.forecastLow;
-                            this.forecastLow = this.forecastHigh;
-                            this.forecastHigh = temp;
-                        }
-                        this.forecastHigh = this.forecastHigh + '°';
-                        this.forecastLow = this.forecastLow + '°';
-                    });
-                })
-        },
+        // ********* OPEN-METEO (worldwide, and the fallback for the weather service)
 
         async updateForecastAndObservationsUsingOpenMeteo (latitude, longitude) {
 
@@ -1082,91 +758,6 @@ window.weather = () => {
                     log.info(`Mapped OpenMeteo WeatherCode [${weatherCode}] (${night ? 'night' : 'day'}) -> to icon ${this.icon} and outlook ${this.outlook}`)
                 }
 
-        },
-
-        // See https://www.arpansa.gov.au/our-services/monitoring/ultraviolet-radiation-monitoring/ultraviolet-radation-data-information
-        async updateUV() {
-
-            const now = new Date();
-            const uvURL = `https://uvdata.arpansa.gov.au/xml/uvvalues.xml`;
-            const stationRaw = Alpine.store('config').uvStation;
-            let station = (stationRaw ?? "").toLowerCase();
-            this.showUV = true;
-
-            // If the BOM is set to Ascot Vale, auto-set UV too, significantly aids testing!
-            if (!station.length && Alpine.store('config').bom === 'r1r11df'){
-                station = "Melbourne"
-            }
-
-            // Don't show UV if no station condfigured
-            if (!station.length) {
-                log.info("No UV station configured — skipping UV fetch");
-                this.uvNow = "";
-                this.showUV = false;
-                //return;
-            }
-
-            // Don't display UV at night but still fetch it, makes development a lot easier...
-            if (this.sunrise && this.sunset && (now < this.sunrise || now > this.sunset)) {
-                // log.info('Currently nighttime - not bothering with UV data');
-                // this.uvNow = "";
-                // this.forecastUVMax = "";
-                this.showUV = false;
-                //return;
-            }
-
-            // Get the UV data
-            log.info(`Getting current UV from: ${uvURL}`);
-
-            return await fetch(uvURL, {
-                method: 'GET',
-            })
-                .then(response => response.text())
-                .then(str => new window.DOMParser().parseFromString(str, "text/xml"))
-                .then(data => {
-                    log.info(data);
-
-                    // Find the location element that matches our target station
-                    const locations = data.querySelectorAll('location');
-                    let uvValue = null;
-
-                    for (let locationElement of locations) {
-                        // The location name is in the 'id' attribute
-                        const locationId = locationElement.getAttribute('id');
-                        //log.info(`Checking station: ${locationId}`);
-
-                        if (locationId && locationId.toLowerCase().includes(station.toLowerCase())) {
-                            // Found our station, get the UV index
-                            const uvIndex = locationElement.querySelector('index')?.textContent?.trim();
-                            const status = locationElement.querySelector('status')?.textContent?.trim();
-
-                            log.info(`Station: ${locationId}, UV Index: ${uvIndex}, Status: ${status}`);
-
-                            if (uvIndex && uvIndex !== '' && !isNaN(parseFloat(uvIndex)) && status === 'ok') {
-                                uvValue = parseFloat(uvIndex);
-                                log.info(`Found valid UV value for ${locationId}: ${uvValue}`);
-                                break;
-                            }
-                        }
-                    }
-
-                    if (uvValue !== null) {
-                        this.uvNow = Math.round(uvValue);
-                        log.info(`UV now: ${this.uvNow}, forecast max: ${this.forecastUVMax}`);
-                    }
-                    else {
-                        console.warn(`Could not find valid UV data for station: ${station}`);
-                        this.uvNow = "";
-                        this.forecastUVMax = "";
-                        this.showUV = false;
-                    }
-                })
-                .catch(error => {
-                    console.error('Error fetching UV data:', error);
-                    this.uvNow = "";
-                    this.forecastUVMax = "";
-                    this.showUV = false;
-                });
         },
 
         // See: https://www.npmjs.com/package/lunarphase-js

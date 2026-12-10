@@ -88,8 +88,8 @@ This project uses, and sends thanks to, these particular giants:
 * [Tailwind CSS](https://tailwindcss.com/) for CSS
 * Hand coded, but [Claude](https://claude.ai/) and [CodeRabbit](https://www.coderabbit.ai/) are used for development advice/PR reviews  
 * (Either) [OpenMeteo](https://open-meteo.com/) for weather data
-* (Or) [Australian Bureau of Meteorology](http://www.bom.gov.au/) for weather data
-* [ARPANSA](https://www.arpansa.gov.au/) for live UV data (some Australian locations)
+* (Or) [Australian Bureau of Meteorology](http://www.bom.gov.au/) for weather data (via a separate weather service)
+* [ARPANSA](https://www.arpansa.gov.au/) for live UV data (some Australian locations, via the weather service)
 * [Meteocons](https://bas.dev/work/meteocons) for the weather icons
 * (Either) [Kodi](https://kodi.tv/) - my media player of choice (since 2008!)
 * (Or)  [Jellyfin](https://jellyfin.org/) - my media server of choice (since 2025)
@@ -148,90 +148,40 @@ E.g. `size=small`
 
 ## Configure: Weather Data
 
+### Location
+
+`latitude=` and `longitude=` - your location, in decimal degrees.  Default is Ascot Vale, Melbourne.
+
+The easiest way to get these: right-click your location in [Google Maps](https://maps.google.com) - the first item in the menu is the latitude & longitude (click it to copy them).  3 decimal places (about 100m) is plenty.
+
+E.g. `latitude=-37.777&longitude=144.914`
+
+Where the weather comes from depends on where you are:
+
+* **In Australia** (:australia:) - from the [Australian Bureau of Meteorology](https://www.bom.gov.au/) (much more accurate), via a weather service on the dashboard's web server (see below).
+* **Anywhere else** (:earth_americas:) - from [OpenMeteo](https://open-meteo.com/), directly.
+
+`timezone=` (optional, OpenMeteo only) - the default is the timezone at your location, which is almost always what you want.  If you do give one, replace the `/` with `%2F`, e.g. `timezone=Australia%2FSydney`.
+
+### Australian Weather - the Weather Service
+
+**N.B. Australian weather from the BOM needs a separate (private) weather service on the dashboard's web server**, at `/weather-api/`.  In December 2026 the BOM blocked its public API, and the remaining sources (the BOM's newer website API and FTP products) can't be used directly from a browser.  So the service gets the weather - from the BOM's APIs, then its FTP products, falling back to [OpenMeteo](https://open-meteo.com/) - plus the current UV from [ARPANSA](https://www.arpansa.gov.au/) where there's a UV monitor nearby, and the dashboard shows that.
+
+The public dashboard at `dash.bossanova808.net` has the service.  The service itself isn't part of this repository - if you host the dashboard yourself, there's no service, and the dashboard uses OpenMeteo for your location instead.
+
+A note is shown under the outlook when the weather isn't from the BOM's usual source, e.g. `(via BOM FTP)`, or `(via Open-Meteo fallback)` if the service itself can't be reached.
+
+#### Ultraviolet (UV) Data
+
+(UV observations courtesy of [ARPANSA](https://www.arpansa.gov.au/))
+
+With the weather service, the current UV is shown between sunrise and sunset (at night you will see Moon Phase data instead), along with the predicted max. UV.  The service uses the nearest [ARPANSA](https://uvdata.arpansa.gov.au/xml/uvvalues.xml) UV monitor (within 50km), or else OpenMeteo's modelled UV.
+
 ### Moon Phase
 
 Northern or Southern Hemisphere for moon phase.  Default is `S` for southern.  Use `N` for northern.
 
 E.g.  `moon=N`
-
-### Weather Data from OpenMeteo (Worldwide :earth_americas:)
-
-If you're *not* in Australia (see below for that) - then you should provide the necessary OpenMeteo data - you need latitude, longitude and timezone.  
-
-To get these, search for these at the top of this page:
-https://open-meteo.com/en/docs
-
-**Important**: with the timezone, you must replace the `/` character with the URL encoded `%2F` value instead.
-
-Build your URL arguments from those values, e.g.:
-
-`latitude=-37.814&longitude=144.9633&timezone=Australia%2FSydney`
-
-### Weather Data from the Australian Bureau of Meteorology (:australia:)
-
-If you *are* in Australia, then definitely use this approach - the BOM weather data is much more accurate, and it's also easier to set up.
-
-The dashboard tries the BOM's new API first, then its classic API, then falls back to [OpenMeteo](https://open-meteo.com/) - showing a note under the outlook when one of the fallbacks is in use: `(via BOM - classic)`, or `(via Open-Meteo fallback)` (no note means the new API is working normally).
-
-Give `bomplace` and/or `bom`.  A `bom` location on its own works with both APIs (the new API uses the BOM place at the same spot), while `bomplace` is only used by the new API, and takes priority there.
-
-(In December 2026 the BOM blocked the classic API, so `bomplace` is the one that matters for now).
-
-#### BOM Place (new API)
-
-`bomplace=` a BOM place name, optionally with its state, e.g. `bomplace=Kyneton, VIC` (or `bomplace=Kyneton%2C%20VIC` if your browser/kiosk app needs it encoded).  Default is `Ascot Vale, VIC`.
-
-The browser console lists the places matching your name, with their IDs - you can use an ID instead, e.g. `bomplace=o2141205888` (Ascot Vale) or `bomplace=bvic_pt140` (Kyneton), to pin down the exact place.
-
-The BOM only accepts browser requests to the new API from its own website, so the dashboard calls it through a small proxy on its own web server.  The public dashboard at `dash.bossanova808.net` has this already. If you host the dashboard yourself, add [nginx/bom-api.conf](nginx/bom-api.conf) to your nginx (instructions are in the file).  `npm run dev` proxies it automatically.
-
-#### BOM Location ID (classic API - geohash)
-
-`bom=` BOM location ID.  Default is `r1r11df` (Ascot Vale, Melbourne). 
-
-You can get your location ID by querying the BOM localities API - just change the search string on the end of this url: `https://api.weather.bom.gov.au/v1/locations/?search=kyneton`
-
-You'll get back some JSON, e.g. 
-
-```json
-{
-    "metadata":
-    {
-        "response_timestamp": "2023-03-27T00:33:04Z"
-    },
-    "data": [
-    {
-        "geohash": "r1qsp5d",
-        "id": "Kyneton-r1qsp5d",
-        "name": "Kyneton",
-        "postcode": "3444",
-        "state": "VIC"
-    },
-    {
-        "geohash": "r1qeyek",
-        "id": "Kyneton South-r1qeyek",
-        "name": "Kyneton South",
-        "postcode": "3444",
-        "state": "VIC"
-    }]
-}
-```
-
-...from which you can then find your geohash (`r1qsp5d` for Kyneton, in the above example).
-
-E.g. `bom=r1r11df`
-
-#### Ultraviolet (UV) Data - for Australian Cities
-
-(UV observations courtesy of [ARPANSA](https://www.arpansa.gov.au/))
-
-If your location has live UV (ultraviolet) data available from the list here: [ARPANSA](https://uvdata.arpansa.gov.au/xml/uvvalues.xml), you can add a parameter to display current UV / predicted max UV data (n.b. UV data only displays between sunrise and sunset - at night you will see Moon Phase data instead!). 
-
-`uv=` (default is no value)
-
-E.g.
-
-`uv=Melbourne`
 
 ## Configure: Media Now Playing Info (Jellyfin/Kodi)
 
@@ -333,14 +283,14 @@ Of course once everything is working, you will just bookmark this URL (and e.g. 
 
 Some full examples:
 
-Supplying your local Kodi machine's IP, the geohash for Kyneton, and setting the UI size to small:
+Supplying your local Kodi machine's IP, the location of Kyneton (Victoria, Australia), and setting the UI size to small:
 
-`https://dash.bossanova808.net/?kodi=192.168.1.51&bomplace=Kyneton, VIC&bom=r1qsp5d&size=small`
+`https://dash.bossanova808.net/?kodi=192.168.1.51&latitude=-37.246&longitude=144.451&size=small`
 
-Similar, but with auth for the Kodi webserver, and specifying a non-standard port (9999) for the Kodi JSON-rpc, and using OpenMeteo weather information:
+Similar, but with auth for the Kodi webserver, and specifying a non-standard port (9999) for the Kodi JSON-rpc, and a location in London (so OpenMeteo weather information):
 
 ```
-https://dash.bossanova808.net/?kodi=kodi:kodi@192.168.1.51&kodi-json=9999&latitude=-37.814&longitude=144.9633&timezone=Australia%2FSydney
+https://dash.bossanova808.net/?kodi=kodi:kodi@192.168.1.51&kodi-json=9999&latitude=51.507&longitude=-0.128
 ```
 
 ### SSL/HTTPS Support / Notes
@@ -391,6 +341,25 @@ Solutions:
 * Set up [Kodi SSL](https://kodi.wiki/view/SSL_certificates) or [Jellyfin SSL](https://jellyfin.org/docs/general/post-install/networking/advanced/letsencrypt/)
 
 
+
+## Legacy Location Parameters
+
+These older ways of giving an Australian location still work (so existing URLs keep working), but `latitude` & `longitude` are simpler, and take priority if given.  They need the weather service (see [Australian Weather](#australian-weather---the-weather-service)).
+
+### BOM Place
+
+`bomplace=` a BOM place name, optionally with its state, e.g. `bomplace=Kyneton, VIC` (or `bomplace=Kyneton%2C%20VIC` if your browser/kiosk app needs it encoded).  Or a BOM place ID, e.g. `bomplace=o2141205888` (Ascot Vale) or `bomplace=bvic_pt140` (Kyneton) - the IDs are at the end of the BOM website's location pages, e.g. https://www.bom.gov.au/location/australia/victoria/central/o2141205888-ascot-vale
+
+Takes priority over `bom`.
+
+### BOM Location ID (geohash)
+
+`bom=` a [geohash](https://en.wikipedia.org/wiki/Geohash) of your location, as the BOM's old (now blocked) API used, e.g. `bom=r1r11df` (Ascot Vale).  This is also used to find your location for the OpenMeteo fallback, if the weather service can't be reached.
+
+### UV Station
+
+`uv=` an ARPANSA UV station - no longer needed, and ignored (the weather service uses the nearest one).
+
 ## Development
 
 (PRs will certainly be looked at, but if you're going to add something significant that you think might be generally useful, perhaps open an issue here for initial discussion). 
@@ -402,6 +371,8 @@ To get going for local development/tweaking for your particular need, all you re
 `npm run dev`
 
 _(**IMPORTANT:** do not use the `vite` or `vite build` tools directly!)_
+
+(`npm run dev` passes `/weather-api/` requests on to a weather service at `http://localhost:8080` - or wherever the `WEATHER_API` environment variable says.  Without one, BOM locations fall back to OpenMeteo.)
 
 Click on the URL Vite will then show in your terminal window, and you should have an HMR dev setup up and running (i.e. Hot Module Reload - which will automatically reload whenever you make changes). 
 

@@ -18,19 +18,23 @@ Alpine.store('config', {
         // Cosmetic Params
         this.size = urlParams.get('size') || 'large';
         // Weather Params
-        // BOM location for the classic (geohash) API
-        this.bom = urlParams.get('bom') || false;
-        // BOM place for the new API - a place name (e.g. 'Ascot Vale, VIC') or a BOM place ID (e.g. 'o6051889726')
-        this.bomPlace = urlParams.get('bomplace') || false;
-        this.uvStation = urlParams.get('uv');
-        this.latitude = urlParams.get('latitude') || false;
-        this.longitude = urlParams.get('longitude') || false;
+        // The weather location - in Australia, the weather comes from the weather service (the BOM), else Open-Meteo
+        const latitude = parseFloat(urlParams.get('latitude'));
+        const longitude = parseFloat(urlParams.get('longitude'));
+        this.latitude = Number.isFinite(latitude) ? latitude : false;
+        this.longitude = Number.isFinite(longitude) ? longitude : false;
+        // Only used for Open-Meteo, and optional ('auto' - the timezone at the coordinates)
         this.timezone = urlParams.get('timezone') || false;
+        // Legacy location params (see README.md) - still work if there's no latitude & longitude:
+        // BOM location - a geohash, as the BOM's classic API used (e.g. 'r1r11df')
+        this.bom = urlParams.get('bom') || false;
+        // BOM place - a place name (e.g. 'Ascot Vale, VIC') or a BOM place ID (e.g. 'o6051889726')
+        this.bomPlace = urlParams.get('bomplace') || false;
         this.moon = urlParams.get('moon') || 'S';
-        // Fall back to BOM weather for Ascot Vale, Victoria, Australia - if no weather location info provided
-        if (!this.bom && !this.bomPlace && !this.latitude) {
-            this.bom = 'r1r11df';
-            this.bomPlace = 'Ascot Vale, VIC';
+        // No location given - Ascot Vale, Victoria, Australia
+        if ((this.latitude === false || this.longitude === false) && !this.bom && !this.bomPlace) {
+            this.latitude = -37.777;
+            this.longitude = 144.914;
         }
         // Media source - currently 'jellyfin' or 'kodi'
         this.mediaSource = urlParams.get('media-source') || 'kodi';
@@ -63,14 +67,9 @@ Alpine.store('config', {
         // Explicitly log the config / provide instructions
         log.info(`Display Size: ${this.size} (&size=small|medium|large, default large)`);
 
+        log.info(`Weather location: latitude ${this.latitude}, longitude ${this.longitude} (&latitude, &longitude, default Ascot Vale, Victoria), timezone ${this.timezone} (&timezone - Open-Meteo only, optional)`);
         if (this.bom || this.bomPlace) {
-            log.info(`BOM Weather Place (new API): ${this.bomPlace} (&bomplace, default 'Ascot Vale, VIC')`);
-            log.info(`BOM Weather Location ID (classic API): ${this.bom} (&bom, default r1r11df - Ascot Vale, Victoria)`);
-        } else {
-            log.info(`OpenMeteo Weather Location Latitude: ${this.latitude}, Longitude: ${this.longitude}, Timezone: ${this.timezone} (&latitude, $longitude, &timezone)`);
-        }
-        if (this.uvStation) {
-            log.info(`UV station: ${this.uvStation} (&uv)`);
+            log.info(`Legacy weather location: BOM place ${this.bomPlace} (&bomplace), BOM location ${this.bom} (&bom) - only used without &latitude & &longitude`);
         }
 
         // 'small' = Phone size (just basic info) - FF: Galaxy S10 (760x360) DPR 4
@@ -129,7 +128,6 @@ Alpine.store('config', {
     kodiSSL: false,
     bom: false,
     bomPlace: false,
-    uvStation: false,
     latitude: false,
     longitude: false,
     timezone: false,
