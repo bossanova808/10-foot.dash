@@ -23,6 +23,8 @@ Alpine.store('config', {
         const longitude = parseFloat(urlParams.get('longitude'));
         this.latitude = Number.isFinite(latitude) ? latitude : false;
         this.longitude = Number.isFinite(longitude) ? longitude : false;
+        // 'openmeteo' to always use Open-Meteo (by default, Australian locations use the weather service - the BOM)
+        this.weather = (urlParams.get('weather') || '').toLowerCase().replace(/[^a-z]/g, '');
         // Only used for Open-Meteo, and optional ('auto' - the timezone at the coordinates)
         this.timezone = urlParams.get('timezone') || false;
         // Legacy location params (see README.md) - still work if there's no latitude & longitude:
@@ -68,6 +70,9 @@ Alpine.store('config', {
         log.info(`Display Size: ${this.size} (&size=small|medium|large, default large)`);
 
         log.info(`Weather location: latitude ${this.latitude}, longitude ${this.longitude} (&latitude, &longitude, default Ascot Vale, Victoria), timezone ${this.timezone} (&timezone - Open-Meteo only, optional)`);
+        if (this.weather) {
+            log.info(`Weather source: ${this.weather} (&weather=openmeteo to always use Open-Meteo)`);
+        }
         if (this.bom || this.bomPlace) {
             log.info(`Legacy weather location: BOM place ${this.bomPlace} (&bomplace), BOM location ${this.bom} (&bom) - only used without &latitude & &longitude`);
         }
@@ -131,6 +136,7 @@ Alpine.store('config', {
     latitude: false,
     longitude: false,
     timezone: false,
+    weather: "",
     moon: false,
     size: false,
     textSoloClock: null,

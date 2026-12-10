@@ -161,6 +161,8 @@ Where the weather comes from depends on where you are:
 * **In Australia** (:australia:) - from the [Australian Bureau of Meteorology](https://www.bom.gov.au/) (much more accurate), via a weather service on the dashboard's web server (see below).
 * **Anywhere else** (:earth_americas:) - from [OpenMeteo](https://open-meteo.com/), directly.
 
+`weather=openmeteo` (optional) - always use OpenMeteo, even for an Australian location.
+
 `timezone=` (optional, OpenMeteo only) - the default is the timezone at your location, which is almost always what you want.  If you do give one, replace the `/` with `%2F`, e.g. `timezone=Australia%2FSydney`.
 
 ### Australian Weather - the Weather Service

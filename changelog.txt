@@ -11,6 +11,7 @@
 - Australian weather now comes from a weather service on the dashboard's web server (/weather-api/), which uses the BOM's APIs, then its FTP products, then Open-Meteo - replacing the /bom-api/ proxy and the in-browser BOM code.  Without the service (e.g. self-hosted), Open-Meteo is used
 - Current UV now comes from the nearest ARPANSA UV monitor (or Open-Meteo's modelled UV) automatically - `uv=` is no longer needed
 - Hide the max. UV when there isn't one
+- New `weather=openmeteo` param, to always use Open-Meteo, even for an Australian location
 - Version 4.6.0
 
 2026-12-09

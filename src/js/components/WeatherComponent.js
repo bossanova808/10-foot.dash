@@ -407,7 +407,20 @@ window.weather = () => {
             // Australian locations use the weather service (the BOM), anywhere else Open-Meteo
             const config = Alpine.store('config');
             const hasCoordinates = config.latitude !== false && config.longitude !== false;
-            const weatherService = (hasCoordinates ? inAustralia(config.latitude, config.longitude) : (config.bomPlace || config.bom)) ? "bom" : "open_meteo";
+            const australian = hasCoordinates ? inAustralia(config.latitude, config.longitude) : (config.bomPlace || config.bom);
+            // (&weather=openmeteo forces Open-Meteo)
+            const weatherService = (australian && config.weather !== 'openmeteo') ? "bom" : "open_meteo";
+            // Without coordinates (legacy BOM params), Open-Meteo needs them from the BOM location (geohash)
+            if (weatherService === "open_meteo" && !hasCoordinates) {
+                const coordinates = geohashToLatLon(config.bom);
+                if (coordinates) {
+                    config.latitude = coordinates.latitude;
+                    config.longitude = coordinates.longitude;
+                }
+                else {
+                    log.error(`Can't use Open-Meteo for BOM place [${config.bomPlace}] - give &latitude & &longitude instead`);
+                }
+            }
 
             // Pre-cache the icons the configured weather service can use, for quicker swaps
             // (a Set, as some icons are mapped from multiple conditions).
