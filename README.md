@@ -257,6 +257,8 @@ Default is `127.0.0.1`
 
 .e.g.  `kodi=192.168.1.100` or `kodi=user:password@ip.address`
 
+**Note**: if you see the playback info but **no artwork**, use a hostname rather than an IP address if you can (e.g. `kodi=LoungeKodi`).  When the app is served over HTTPS, some browsers (including the Android WebView used by Fully Kiosk) block artwork loaded over plain HTTP from an IP address, even with mixed content allowed.
+
 #### Kodi Webserver Port
 
 `kodi-web=` Kodi webserver port.  Default is `8080`.

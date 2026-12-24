@@ -1,3 +1,8 @@
+2026-12-24
+- Fix no artwork on the logo layout for Kodi TV episodes (and music etc.) without a clearlogo
+- On small displays, make the high/low and UV a size smaller and closer together, leaving more room for the rain
+- Version 4.6.1
+
 2026-12-10
 - Use the BOM's new API (via a small proxy on the dashboard's web server - see nginx/bom-api.conf), as the BOM has blocked the classic API.  Set the place with `bomplace=` (e.g. `bomplace=Ascot Vale, VIC`), or existing `bom=` locations are looked up automatically
 - Weather now comes from the BOM's new API, then the classic API, then Open-Meteo, with a note under the outlook when a fallback is in use: '(via BOM - classic)', or '(via Open-Meteo fallback)'

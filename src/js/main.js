@@ -83,6 +83,7 @@ Alpine.store('config', {
             this.textSoloClockSeconds = 'text-9xl';
             this.textLarge = 'text-7xl';
             this.textMedium = 'text-6xl';
+            this.textForecast = 'text-5xl';
             this.textSmall = 'text-5xl';
             this.textSmaller = 'text-4xl';
             this.weatherIconSize = 200;
@@ -95,6 +96,7 @@ Alpine.store('config', {
             this.textSoloClockSeconds = 'text-9xl';
             this.textLarge = 'text-7xl';
             this.textMedium = 'text-6xl';
+            this.textForecast = 'text-6xl';
             this.textSmall = 'text-5xl';
             this.textSmaller = 'text-4xl';
             this.weatherIconSize = 275;
@@ -107,6 +109,7 @@ Alpine.store('config', {
             this.textSoloClockSeconds = 'text-9xl';
             this.textLarge = 'text-8xl';
             this.textMedium = 'text-7xl';
+            this.textForecast = 'text-7xl';
             this.textSmall = 'text-6xl';
             this.textSmaller = 'text-5xl';
             this.weatherIconSize = 325;
@@ -143,6 +146,7 @@ Alpine.store('config', {
     textSoloClockSeconds: null,
     textLarge: null,
     textMedium: null,
+    textForecast: null,
     textSmall: null,
     textSmaller: null,
     weatherIconSize: null,

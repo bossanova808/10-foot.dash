@@ -131,8 +131,8 @@
                     </div>
 
                     <!-- Top centred: otherwise show poster -->
-                    <div x-show="!getArtwork('clearlogo') && !getArtwork('tvshow.clearlogo') && getArtwork('poster')" class="absolute top-0 left-1/2 -translate-x-1/2 z-10">
-                        <img class="object-contain max-h-[78vh] max-w-[72vw]" :src="getArtwork('poster')" :alt="title" />
+                    <div x-show="!getArtwork('clearlogo') && !getArtwork('tvshow.clearlogo') && artwork" class="absolute top-0 left-1/2 -translate-x-1/2 z-10">
+                        <img class="object-contain max-h-[78vh] max-w-[72vw]" :src="artwork" :alt="title" />
                     </div>
 
                     <!-- Bottom right: Season/Episode 1x6, end time, remaining time -->
